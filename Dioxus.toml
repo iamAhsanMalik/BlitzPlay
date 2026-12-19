@@ -1,0 +1,15 @@
+[application]
+name = "vlc-ui"
+default_platform = "web"
+
+[web.app]
+title = "VLC UI — Dioxus Ui Showcase"
+base_path = "vlc-ui"
+
+[web.watcher]
+reload_html = true
+watch_path = ["src", "assets"]
+
+[web.resource]
+style = []
+script = []

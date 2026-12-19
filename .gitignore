@@ -1,0 +1,7 @@
+/target
+/dist-web
+/playwright/node_modules
+/playwright/playwright-report
+/playwright/test-results
+/playwright/blob-report
+.DS_Store

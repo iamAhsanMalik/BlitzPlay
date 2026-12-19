@@ -1,0 +1,358 @@
+:root,
+[data-vlc-theme="dark"] {
+  --vlc-bg: #0c0c0f;
+  --vlc-surface: #131318;
+  --vlc-surface-elevated: #1b1b22;
+  --vlc-surface-hover: #23232d;
+  --vlc-border: #262632;
+  --vlc-text: #f4f4f6;
+  --vlc-text-muted: #a1a1b0;
+  --vlc-text-subtle: #6f6f80;
+  --vlc-accent: #ff7a00;
+  --vlc-accent-soft: rgba(255, 122, 0, 0.16);
+  --vlc-radius: 10px;
+}
+
+[data-vlc-theme="light"] {
+  --vlc-bg: #f6f6f8;
+  --vlc-surface: #ffffff;
+  --vlc-surface-elevated: #efeff3;
+  --vlc-surface-hover: #e5e5ec;
+  --vlc-border: #dcdce4;
+  --vlc-text: #141418;
+  --vlc-text-muted: #525260;
+  --vlc-text-subtle: #7e7e8f;
+  --vlc-accent: #e56a00;
+  --vlc-accent-soft: rgba(229, 106, 0, 0.14);
+}
+
+html,
+body,
+#main {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--vlc-bg);
+  color: var(--vlc-text);
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+
+.vlc-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100vh;
+  background: var(--vlc-bg);
+  color: var(--vlc-text);
+  overflow: hidden;
+}
+
+.vlc-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.vlc-sidebar {
+  width: 236px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 10px;
+  gap: 6px;
+  background: var(--vlc-surface);
+  border-right: 1px solid var(--vlc-border);
+  box-sizing: border-box;
+  transition: width 0.18s ease;
+}
+
+.vlc-sidebar-collapsed {
+  width: 66px;
+  align-items: center;
+}
+
+.vlc-brand-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 10px;
+  gap: 8px;
+}
+
+.vlc-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 0.95rem;
+  letter-spacing: -0.02em;
+}
+
+.vlc-cone-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--vlc-accent);
+  box-shadow: 0 0 12px var(--vlc-accent);
+}
+
+.vlc-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--vlc-text-muted);
+  font-size: 0.86rem;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  box-sizing: border-box;
+}
+
+.vlc-nav-item:hover {
+  background: var(--vlc-surface-hover);
+  color: var(--vlc-text);
+}
+
+.vlc-nav-item-active {
+  background: var(--vlc-accent-soft);
+  color: var(--vlc-accent);
+}
+
+.vlc-stage {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 24px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  position: relative;
+}
+
+.vlc-stage-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.vlc-stage-title {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.vlc-media-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 16px;
+}
+
+.vlc-media-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--vlc-radius);
+  border: 1px solid var(--vlc-border);
+  background: var(--vlc-surface);
+  overflow: hidden;
+  cursor: pointer;
+  text-align: left;
+  padding: 0;
+  color: inherit;
+}
+
+.vlc-media-card:hover {
+  border-color: var(--vlc-accent);
+}
+
+.vlc-media-thumb {
+  height: 124px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  padding: 10px;
+  background: linear-gradient(135deg, #251b14, #181822);
+  box-sizing: border-box;
+}
+
+.vlc-media-meta {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.vlc-media-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.vlc-media-sub {
+  font-size: 0.76rem;
+  color: var(--vlc-text-muted);
+}
+
+.vlc-drawer {
+  width: 300px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--vlc-border);
+  background: var(--vlc-surface);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+  overflow-y: auto;
+}
+
+.vlc-queue-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: var(--vlc-surface-elevated);
+  color: var(--vlc-text);
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+}
+
+.vlc-queue-item-active {
+  border-color: var(--vlc-accent);
+  background: var(--vlc-accent-soft);
+}
+
+.vlc-eq-popover {
+  position: fixed;
+  right: 24px;
+  bottom: 92px;
+  width: 360px;
+  max-width: calc(100vw - 32px);
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--vlc-border);
+  background: var(--vlc-surface);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vlc-eq-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.78rem;
+}
+
+.vlc-player-bar {
+  height: 78px;
+  flex-shrink: 0;
+  border-top: 1px solid var(--vlc-border);
+  background: var(--vlc-surface);
+  padding: 0 18px;
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(280px, 2fr) minmax(200px, 1fr);
+  align-items: center;
+  gap: 16px;
+  box-sizing: border-box;
+}
+
+.vlc-now-playing {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.vlc-cover-chip {
+  width: 42px;
+  height: 42px;
+  border-radius: 8px;
+  background: var(--vlc-accent-soft);
+  border: 1px solid var(--vlc-accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--vlc-accent);
+  flex-shrink: 0;
+}
+
+.vlc-transport {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.vlc-transport-btns {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.vlc-seek-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  font-size: 0.72rem;
+  color: var(--vlc-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.vlc-right-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.vlc-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--vlc-text-muted);
+  cursor: pointer;
+}
+
+.vlc-icon-btn:hover {
+  background: var(--vlc-surface-hover);
+  color: var(--vlc-text);
+}
+
+.vlc-icon-btn-active {
+  background: var(--vlc-accent-soft);
+  border-color: var(--vlc-accent);
+  color: var(--vlc-accent);
+}
+
+.vlc-play-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: none;
+  background: var(--vlc-accent);
+  color: #ffffff;
+  cursor: pointer;
+}
