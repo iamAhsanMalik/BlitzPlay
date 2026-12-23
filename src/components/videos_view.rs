@@ -1,0 +1,227 @@
+use crate::state::{format_time, use_player_state, MediaItem, MediaKind};
+use dioxus::prelude::*;
+use dioxus_components::badge::{Badge, BadgeVariant};
+use dioxus_components::data_grid::{DataGrid, GridColumn};
+use dioxus_icons::lucide::{Check, Info, LayoutGrid, Play, Table, X};
+use std::rc::Rc;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VideoViewMode {
+    Grid,
+    Table,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResolutionFilter {
+    All,
+    Uhd4k,
+    Hd1080,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WatchedFilter {
+    All,
+    Unwatched,
+    Watched,
+}
+
+#[component]
+pub fn VideosView() -> Element {
+    let mut state = use_player_state();
+    let mut view_mode = use_signal(|| VideoViewMode::Grid);
+    let mut res_filter = use_signal(|| ResolutionFilter::All);
+    let mut watched_filter = use_signal(|| WatchedFilter::All);
+    let mut info_item = use_signal(|| None::<MediaItem>);
+
+    let items = state.library.read().clone();
+    let filtered: Vec<(usize, MediaItem)> = items
+        .into_iter()
+        .enumerate()
+        .filter(|(_, item)| item.kind == MediaKind::Video)
+        .filter(|(_, item)| match res_filter() {
+            ResolutionFilter::All => true,
+            ResolutionFilter::Uhd4k => item.resolution.contains("4K"),
+            ResolutionFilter::Hd1080 => item.resolution.contains("1080"),
+        })
+        .filter(|(_, item)| match watched_filter() {
+            WatchedFilter::All => true,
+            WatchedFilter::Unwatched => !item.watched,
+            WatchedFilter::Watched => item.watched,
+        })
+        .collect();
+
+    let rows: Rc<[MediaItem]> = filtered.iter().map(|(_, m)| m.clone()).collect();
+    let columns = vec![
+        GridColumn::new("title", "Title", |r: &MediaItem| rsx! { "{r.title}" })
+            .sortable(|r| r.title.to_string()),
+        GridColumn::new("resolution", "Resolution", |r: &MediaItem| {
+            rsx! {
+                Badge { variant: BadgeVariant::Secondary, "{r.resolution}" }
+            }
+        })
+        .sortable(|r| r.resolution.to_string()),
+        GridColumn::new("codec", "Codec", |r: &MediaItem| rsx! { "{r.codec}" }),
+        GridColumn::new("duration", "Duration", |r: &MediaItem| {
+            rsx! {
+                span { class: "vlc-bidi-ltr", "{format_time(r.duration_secs)}" }
+            }
+        })
+        .sortable_num(|r| f64::from(r.duration_secs)),
+        GridColumn::new("status", "Status", |r: &MediaItem| {
+            rsx! {
+                if r.watched { "Watched" } else { "{r.resume_pct:.0}%" }
+            }
+        }),
+    ];
+
+    rsx! {
+        div { class: "vlc-videos-view", "data-testid": "vlc-videos-view",
+            div { class: "vlc-filter-bar",
+                div { class: "vlc-filter-group",
+                    for (label, filter_val) in [
+                        ("All Res", ResolutionFilter::All),
+                        ("4K", ResolutionFilter::Uhd4k),
+                        ("1080p", ResolutionFilter::Hd1080),
+                    ] {
+                        button {
+                            key: "{label}",
+                            r#type: "button",
+                            class: if res_filter() == filter_val { "vlc-chip vlc-chip-active" } else { "vlc-chip" },
+                            onclick: move |_| res_filter.set(filter_val),
+                            "{label}"
+                        }
+                    }
+                    for (label, w_val) in [
+                        ("All", WatchedFilter::All),
+                        ("Unwatched", WatchedFilter::Unwatched),
+                        ("Watched", WatchedFilter::Watched),
+                    ] {
+                        button {
+                            key: "w-{label}",
+                            r#type: "button",
+                            class: if watched_filter() == w_val { "vlc-chip vlc-chip-active" } else { "vlc-chip" },
+                            onclick: move |_| watched_filter.set(w_val),
+                            "{label}"
+                        }
+                    }
+                }
+
+                div { class: "vlc-segmented",
+                    button {
+                        r#type: "button",
+                        "data-testid": "videos-view-grid",
+                        class: if view_mode() == VideoViewMode::Grid { "vlc-seg-btn vlc-seg-btn-active" } else { "vlc-seg-btn" },
+                        onclick: move |_| view_mode.set(VideoViewMode::Grid),
+                        LayoutGrid { size: "14px" }
+                    }
+                    button {
+                        r#type: "button",
+                        "data-testid": "videos-view-table",
+                        class: if view_mode() == VideoViewMode::Table { "vlc-seg-btn vlc-seg-btn-active" } else { "vlc-seg-btn" },
+                        onclick: move |_| view_mode.set(VideoViewMode::Table),
+                        Table { size: "14px" }
+                    }
+                }
+            }
+
+            if view_mode() == VideoViewMode::Grid {
+                div { class: "vlc-media-grid",
+                    for (idx, item) in filtered {
+                        div {
+                            key: "vid-{item.id}",
+                            class: "vlc-media-card",
+                            div {
+                                class: "vlc-media-thumb",
+                                onclick: move |_| {
+                                    state.active_index.set(idx);
+                                    state.position_secs.set(0.0);
+                                    state.is_playing.set(true);
+                                },
+                                Badge { variant: BadgeVariant::Primary, "{item.resolution}" }
+                                span { class: "vlc-bidi-ltr vlc-duration-pill", "{format_time(item.duration_secs)}" }
+                            }
+                            div { class: "vlc-media-meta",
+                                span { class: "vlc-media-title", "{item.title}" }
+                                span { class: "vlc-media-sub", "{item.codec} · {item.artist_or_studio}" }
+                                div { class: "vlc-card-actions",
+                                    button {
+                                        class: "vlc-mini-btn",
+                                        r#type: "button",
+                                        onclick: move |_| {
+                                            state.active_index.set(idx);
+                                            state.position_secs.set(0.0);
+                                            state.is_playing.set(true);
+                                        },
+                                        Play { size: "12px" }
+                                        span { "Play" }
+                                    }
+                                    button {
+                                        class: "vlc-mini-btn",
+                                        r#type: "button",
+                                        onclick: move |_| {
+                                            if let Some(slot) = state.library.write().get_mut(idx) {
+                                                slot.watched = !slot.watched;
+                                            }
+                                        },
+                                        Check { size: "12px" }
+                                        span { if item.watched { "Watched" } else { "Mark Watched" } }
+                                    }
+                                    button {
+                                        class: "vlc-mini-btn",
+                                        r#type: "button",
+                                        aria_label: "Media Info",
+                                        onclick: {
+                                            let detail = item.clone();
+                                            move |_| info_item.set(Some(detail.clone()))
+                                        },
+                                        Info { size: "12px" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                div { class: "vlc-datagrid-wrap", "data-testid": "videos-datagrid",
+                    DataGrid::<MediaItem> {
+                        rows,
+                        columns,
+                        row_id: |r: &MediaItem| r.id.to_string(),
+                        selectable: true,
+                        virtualize: false,
+                        search_text: Some((|r: &MediaItem| format!("{} {} {}", r.title, r.codec, r.resolution)) as fn(&MediaItem) -> String),
+                    }
+                }
+            }
+
+            if let Some(detail) = info_item() {
+                div { class: "vlc-modal-backdrop",
+                    div { class: "vlc-modal-card", role: "dialog", "aria-label": "Media Information",
+                        div { class: "vlc-eq-row",
+                            strong { "Media Information" }
+                            button {
+                                class: "vlc-icon-btn",
+                                r#type: "button",
+                                aria_label: "Close Media Information",
+                                onclick: move |_| info_item.set(None),
+                                X { size: "16px" }
+                            }
+                        }
+                        div { class: "vlc-info-grid",
+                            span { class: "vlc-media-sub", "Title" }
+                            span { "{detail.title}" }
+                            span { class: "vlc-media-sub", "Studio" }
+                            span { "{detail.artist_or_studio}" }
+                            span { class: "vlc-media-sub", "Resolution" }
+                            span { "{detail.resolution}" }
+                            span { class: "vlc-media-sub", "Codec" }
+                            span { "{detail.codec}" }
+                            span { class: "vlc-media-sub", "Duration" }
+                            span { class: "vlc-bidi-ltr", "{format_time(detail.duration_secs)}" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

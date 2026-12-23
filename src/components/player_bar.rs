@@ -1,8 +1,12 @@
-use crate::state::{format_time, use_player_state, PlaybackEngine};
+use crate::components::icons::ConeVolumeSvg;
+use crate::state::{
+    format_time, use_player_state, BookmarkItem, PlaybackEngine, PlayerControlId, StageMode,
+};
 use dioxus::prelude::*;
-use dioxus_components::slider::Slider;
 use dioxus_icons::lucide::{
-    Film, ListVideo, Minimize2, Pause, Play, SkipBack, SkipForward, SlidersHorizontal, Volume2,
+    Bookmark, Camera, Captions, FastForward, Gauge, ListVideo, Maximize2, Minimize2, Pause, Play,
+    Repeat, Rewind, Shuffle, SkipBack, SkipForward, SlidersHorizontal, Square, Volume2, VolumeX,
+    Wrench,
 };
 
 #[component]
@@ -11,132 +15,350 @@ pub fn PlayerBar() -> Element {
     let current = state.current_item();
     let playing = (state.is_playing)();
     let pos = (state.position_secs)();
+    let dur = f64::from(current.duration_secs.max(1));
+    let pct = (pos / dur * 100.0).clamp(0.0, 100.0);
     let vol = (state.volume_pct)();
+    let max_vol = f64::from(state.settings.read().max_volume_pct.max(100));
+    let bar_style = state.settings.read().volume_bar_style;
     let total_items = state.library.read().len();
+    let bookmarks = state.bookmarks.read().clone();
+    let profiles = state.profiles.read().clone();
+    let active_prof = profiles
+        .get((state.active_profile_idx)())
+        .cloned()
+        .unwrap_or_else(|| profiles[0].clone());
 
-    rsx! {
-        footer { class: "vlc-player-bar", aria_label: "Playback controls",
-            div { class: "vlc-now-playing",
-                div { class: "vlc-cover-chip",
-                    Film { size: "18px" }
-                }
-                div { style: "display: flex; flex-direction: column; min-width: 0;",
-                    span { style: "font-size: 0.86rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;",
-                        "{current.title}"
-                    }
-                    span { style: "font-size: 0.74rem; color: var(--vlc-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;",
-                        "{current.subtitle}"
-                    }
-                }
-            }
-
-            div { class: "vlc-transport",
-                div { class: "vlc-transport-btns",
-                    button {
-                        class: "vlc-icon-btn",
-                        r#type: "button",
-                        aria_label: "Previous track",
-                        onclick: move |_| {
-                            let cur = (state.active_index)();
-                            let prev = if cur == 0 { total_items.saturating_sub(1) } else { cur - 1 };
-                            state.active_index.set(prev);
-                            state.position_secs.set(0.0);
-                        },
-                        SkipBack { size: "16px" }
-                    }
-                    button {
-                        class: "vlc-play-btn",
-                        r#type: "button",
-                        aria_label: if playing { "Pause" } else { "Play" },
-                        onclick: move |_| state.toggle_play(),
-                        if playing {
-                            Pause { size: "16px" }
-                        } else {
-                            Play { size: "16px" }
-                        }
-                    }
-                    button {
-                        class: "vlc-icon-btn",
-                        r#type: "button",
-                        aria_label: "Next track",
-                        onclick: move |_| {
-                            let next = ((state.active_index)() + 1) % total_items.max(1);
-                            state.active_index.set(next);
-                            state.position_secs.set(0.0);
-                        },
-                        SkipForward { size: "16px" }
-                    }
-                }
-                div { class: "vlc-seek-row",
-                    span { "{format_time(pos as u32)}" }
-                    div { style: "flex: 1;",
-                        Slider {
-                            label: "Seek position",
-                            horizontal: true,
-                            min: 0.0,
-                            max: f64::from(current.duration_secs),
-                            step: 1.0,
-                            default_value: pos,
-                            on_value_change: move |val: f64| state.seek(val),
-                        }
-                    }
-                    span { "{format_time(current.duration_secs)}" }
-                }
-            }
-
-            div { class: "vlc-right-controls",
-                Volume2 { size: "15px" }
-                div { style: "width: 96px;",
-                    Slider {
-                        label: "Volume",
-                        horizontal: true,
-                        min: 0.0,
-                        max: 200.0,
-                        step: 5.0,
-                        default_value: vol,
-                        on_value_change: move |val: f64| state.set_volume(val),
-                    }
-                }
-                span { style: "font-size: 0.72rem; color: var(--vlc-text-muted); width: 34px; text-align: right;",
-                    "{vol:.0}%"
-                }
+    let render_control = move |ctrl: PlayerControlId| -> Element {
+        match ctrl {
+            PlayerControlId::Prev => rsx! {
                 button {
                     class: "vlc-icon-btn",
                     r#type: "button",
-                    aria_label: "Playback speed",
-                    style: "width: auto; padding: 0 8px; font-size: 0.72rem; font-weight: 600;",
+                    aria_label: "Previous track",
                     onclick: move |_| {
-                        let next = match ((state.playback_speed)() * 100.0) as u32 {
-                            50 => 1.0,
-                            100 => 1.25,
-                            125 => 1.5,
-                            150 => 2.0,
-                            _ => 0.5,
-                        };
+                        let cur = (state.active_index)();
+                        let prev = if cur == 0 { total_items.saturating_sub(1) } else { cur - 1 };
+                        state.active_index.set(prev);
+                        state.position_secs.set(0.0);
+                    },
+                    SkipBack { size: "15px" }
+                }
+            },
+            PlayerControlId::Back10 => rsx! {
+                button {
+                    class: "vlc-icon-btn",
+                    r#type: "button",
+                    aria_label: "Backward 10 seconds",
+                    title: "Back 10s",
+                    onclick: move |_| state.seek((state.position_secs)() - 10.0),
+                    Rewind { size: "14px" }
+                }
+            },
+            PlayerControlId::Play => rsx! {
+                button {
+                    class: "vlc-play-btn",
+                    r#type: "button",
+                    aria_label: if playing { "Pause" } else { "Play" },
+                    onclick: move |_| state.toggle_play(),
+                    if playing { Pause { size: "15px" } } else { Play { size: "15px" } }
+                }
+            },
+            PlayerControlId::Fwd10 => rsx! {
+                button {
+                    class: "vlc-icon-btn",
+                    r#type: "button",
+                    aria_label: "Forward 10 seconds",
+                    title: "Forward 10s",
+                    onclick: move |_| state.seek((state.position_secs)() + 10.0),
+                    FastForward { size: "14px" }
+                }
+            },
+            PlayerControlId::Next => rsx! {
+                button {
+                    class: "vlc-icon-btn",
+                    r#type: "button",
+                    aria_label: "Next track",
+                    onclick: move |_| {
+                        let next = ((state.active_index)() + 1) % total_items.max(1);
+                        state.active_index.set(next);
+                        state.position_secs.set(0.0);
+                    },
+                    SkipForward { size: "15px" }
+                }
+            },
+            PlayerControlId::Stop => rsx! {
+                button {
+                    class: "vlc-icon-btn",
+                    r#type: "button",
+                    aria_label: "Stop playback",
+                    onclick: move |_| {
+                        state.is_playing.set(false);
+                        state.position_secs.set(0.0);
+                    },
+                    Square { size: "13px" }
+                }
+            },
+            PlayerControlId::Shuffle => rsx! {
+                button {
+                    class: if (state.queue_shuffle)() { "vlc-icon-btn vlc-icon-btn-active" } else { "vlc-icon-btn" },
+                    r#type: "button",
+                    aria_label: "Toggle shuffle",
+                    onclick: move |_| state.queue_shuffle.toggle(),
+                    Shuffle { size: "14px" }
+                }
+            },
+            PlayerControlId::Repeat => rsx! {
+                button {
+                    class: if (state.repeat_mode)() != crate::state::RepeatMode::Off { "vlc-icon-btn vlc-icon-btn-active" } else { "vlc-icon-btn" },
+                    r#type: "button",
+                    aria_label: "Cycle repeat mode",
+                    title: "{(state.repeat_mode)().label()}",
+                    onclick: move |_| {
+                        let next = (state.repeat_mode)().next();
+                        state.repeat_mode.set(next);
+                    },
+                    Repeat { size: "14px" }
+                }
+            },
+            PlayerControlId::Speed => rsx! {
+                button {
+                    class: "vlc-chip-btn vlc-mono",
+                    r#type: "button",
+                    aria_label: "Cycle playback speed",
+                    onclick: move |_| {
+                        let cur = (state.playback_speed)();
+                        let next = if cur < 1.2 { 1.25 } else if cur < 1.45 { 1.5 } else if cur < 1.9 { 2.0 } else { 1.0 };
                         state.playback_speed.set(next);
                     },
-                    "{(state.playback_speed)():.2}x"
+                    Gauge { size: "12px" }
+                    span { "{(state.playback_speed)():.2}x" }
                 }
+            },
+            PlayerControlId::AbLoop => rsx! {
                 button {
-                    class: if (state.mini_player)() { "vlc-icon-btn vlc-icon-btn-active" } else { "vlc-icon-btn" },
+                    class: if (state.loop_a)().is_some() { "vlc-chip-btn vlc-chip-btn-active vlc-mono" } else { "vlc-chip-btn vlc-mono" },
                     r#type: "button",
-                    aria_label: "Mini player",
-                    onclick: move |_| state.mini_player.toggle(),
-                    Minimize2 { size: "15px" }
+                    aria_label: "Toggle A-B Loop",
+                    onclick: move |_| {
+                        if (state.loop_a)().is_none() {
+                            state.loop_a.set(Some((state.position_secs)()));
+                        } else if (state.loop_b)().is_none() {
+                            state.loop_b.set(Some(((state.position_secs)() + 30.0).min(dur)));
+                        } else {
+                            state.loop_a.set(None);
+                            state.loop_b.set(None);
+                        }
+                    },
+                    "A-B"
                 }
+            },
+            PlayerControlId::Snapshot => rsx! {
+                button {
+                    class: "vlc-icon-btn",
+                    r#type: "button",
+                    aria_label: "Take video snapshot",
+                    onclick: move |_| {
+                        let fmt = state.settings.read().snapshot_format.clone();
+                        state.show_osd(
+                            "Snapshot",
+                            format!("Saved ({fmt}) at {}", format_time((state.position_secs)() as u32)),
+                        );
+                    },
+                    Camera { size: "14px" }
+                }
+            },
+            PlayerControlId::Bookmark => rsx! {
+                button {
+                    class: "vlc-icon-btn",
+                    r#type: "button",
+                    aria_label: "Add bookmark at current time",
+                    onclick: move |_| {
+                        let t = (state.position_secs)() as u32;
+                        state.bookmarks.write().push(BookmarkItem {
+                            label: format!("Bookmark {}", format_time(t)),
+                            time_secs: t,
+                        });
+                    },
+                    Bookmark { size: "14px" }
+                }
+            },
+            PlayerControlId::Subtitles => rsx! {
+                button {
+                    class: if (state.subtitles_open)() { "vlc-icon-btn vlc-icon-btn-active" } else { "vlc-icon-btn" },
+                    r#type: "button",
+                    "data-testid": "player-btn-subtitles",
+                    aria_label: "Subtitles and Audio",
+                    onclick: move |_| {
+                        state.subtitles_open.toggle();
+                        if (state.subtitles_open)() {
+                            state.eq_open.set(false);
+                        }
+                    },
+                    Captions { size: "15px" }
+                }
+            },
+            PlayerControlId::Effects => rsx! {
                 button {
                     class: if (state.eq_open)() { "vlc-icon-btn vlc-icon-btn-active" } else { "vlc-icon-btn" },
                     r#type: "button",
+                    "data-testid": "player-btn-effects",
                     aria_label: "Equalizer",
-                    onclick: move |_| state.eq_open.toggle(),
-                    SlidersHorizontal { size: "16px" }
+                    onclick: move |_| {
+                        state.eq_open.toggle();
+                        if (state.eq_open)() {
+                            state.subtitles_open.set(false);
+                        }
+                    },
+                    SlidersHorizontal { size: "15px" }
                 }
+            },
+            PlayerControlId::Queue => rsx! {
                 button {
                     class: if (state.queue_open)() { "vlc-icon-btn vlc-icon-btn-active" } else { "vlc-icon-btn" },
                     r#type: "button",
                     aria_label: "Toggle Queue",
                     onclick: move |_| state.queue_open.toggle(),
-                    ListVideo { size: "16px" }
+                    ListVideo { size: "15px" }
+                }
+            },
+            PlayerControlId::MiniPlayer => rsx! {
+                button {
+                    class: if (state.mini_player)() { "vlc-icon-btn vlc-icon-btn-active" } else { "vlc-icon-btn" },
+                    r#type: "button",
+                    aria_label: "Mini player",
+                    onclick: move |_| {
+                        state.mini_player.toggle();
+                        if (state.mini_player)() {
+                            state.stage_mode.set(StageMode::MiniPlayer);
+                        } else {
+                            state.stage_mode.set(StageMode::Embedded);
+                        }
+                    },
+                    Minimize2 { size: "14px" }
+                }
+            },
+            PlayerControlId::Fullscreen => rsx! {
+                button {
+                    class: if (state.stage_mode)() == StageMode::Fullscreen { "vlc-icon-btn vlc-icon-btn-active" } else { "vlc-icon-btn" },
+                    r#type: "button",
+                    aria_label: "Fullscreen",
+                    onclick: move |_| {
+                        let next = if (state.stage_mode)() == StageMode::Fullscreen {
+                            StageMode::Embedded
+                        } else {
+                            StageMode::Fullscreen
+                        };
+                        state.stage_mode.set(next);
+                    },
+                    Maximize2 { size: "14px" }
+                }
+            },
+        }
+    };
+
+    rsx! {
+        footer {
+            class: "vlc-player-bar",
+            "data-testid": "player-control-bar",
+            aria_label: "Playback controls",
+
+            // Left Zone (driven by active Juxtopposed Profile)
+            div { class: "vlc-jux-transport-left",
+                for ctrl in active_prof.left.iter().copied() {
+                    {render_control(ctrl)}
+                }
+            }
+
+            // Center: Continuous Scrubbable Seek Bar with DM Mono timecodes & bookmark ticks
+            div { class: "vlc-jux-seek-wrap",
+                span { class: "vlc-bidi-ltr vlc-seek-time vlc-mono", "data-testid": "player-timecode",
+                    "{format_time(pos as u32)}"
+                }
+                div { class: "vlc-jux-seek-bar",
+                    div {
+                        class: "vlc-jux-seek-fill",
+                        style: "width: {pct:.2}%;",
+                    }
+                    div {
+                        class: "vlc-jux-seek-playhead",
+                        style: "left: {pct:.2}%;",
+                    }
+                    for bm in bookmarks {
+                        div {
+                            key: "sbm-{bm.time_secs}",
+                            class: "vlc-jux-seek-tick",
+                            style: "left: {(f64::from(bm.time_secs) / dur * 100.0).clamp(0.0, 100.0):.2}%;",
+                            title: "{bm.label}",
+                        }
+                    }
+                    input {
+                        class: "vlc-range-overlay",
+                        r#type: "range",
+                        min: "0",
+                        max: "{current.duration_secs}",
+                        step: "1",
+                        value: "{pos as u32}",
+                        aria_label: "Seek position",
+                        oninput: move |evt| {
+                            if let Ok(v) = evt.value().parse::<f64>() {
+                                state.seek(v);
+                            }
+                        },
+                    }
+                }
+                span { class: "vlc-bidi-ltr vlc-seek-time vlc-mono",
+                    "{format_time(current.duration_secs)}"
+                }
+            }
+
+            // Right Zone: Continuous Cone/Bar Volume + Profile Tools + Customize Trigger
+            div { class: "vlc-right-controls",
+                div { class: "vlc-cone-vol-wrap",
+                    button {
+                        class: "vlc-icon-btn",
+                        r#type: "button",
+                        aria_label: "Mute toggle",
+                        onclick: move |_| {
+                            if (state.volume_pct)() > 0.0 {
+                                state.set_volume(0.0);
+                            } else {
+                                state.set_volume(100.0);
+                            }
+                        },
+                        if vol <= 0.1 { VolumeX { size: "14px" } } else { Volume2 { size: "14px" } }
+                    }
+                    div { class: "vlc-cone-vol-slider-box", "data-testid": "cone-volume-slider",
+                        ConeVolumeSvg { volume_pct: vol, bar_style }
+                        input {
+                            class: "vlc-range-overlay",
+                            r#type: "range",
+                            min: "0",
+                            max: "{max_vol as u32}",
+                            step: "1",
+                            value: "{vol as u32}",
+                            aria_label: "Volume level",
+                            oninput: move |evt| {
+                                if let Ok(v) = evt.value().parse::<f64>() {
+                                    state.set_volume(v);
+                                }
+                            },
+                        }
+                    }
+                    span { class: "vlc-bidi-ltr vlc-vol-readout vlc-mono", "{vol:.0}%" }
+                }
+
+                for ctrl in active_prof.right.iter().copied() {
+                    {render_control(ctrl)}
+                }
+
+                button {
+                    class: if (state.customize_open)() { "vlc-icon-btn vlc-icon-btn-active" } else { "vlc-icon-btn" },
+                    r#type: "button",
+                    "data-testid": "player-btn-customize",
+                    aria_label: "Customize Player",
+                    title: "Customize Player ({active_prof.name})",
+                    onclick: move |_| state.customize_open.toggle(),
+                    Wrench { size: "13px" }
                 }
             }
         }

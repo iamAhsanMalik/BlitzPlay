@@ -1,38 +1,366 @@
 use crate::components::{
-    eq_popover::EqualizerPopover, player_bar::PlayerBar, queue_drawer::QueueDrawer,
-    sidebar::LibrarySidebar, stage::MainStage,
+    command_palette::CommandPalette,
+    cone_menu::ConeMenu,
+    context_menu::ContextMenu,
+    customize_player::CustomizePlayerModal,
+    eq_popover::EqualizerPopover,
+    mobile_nav::MobileNavAndSheets,
+    onboarding_wizard::OnboardingWizard,
+    perf_hud::PerfHud,
+    player_bar::PlayerBar,
+    queue_drawer::QueueDrawer,
+    sidebar::LibrarySidebar,
+    stage::MainStage,
+    subtitles_panel::SubtitlesPanel,
+    topbar::{TopBar, WindowResizeHandles},
+    video_stage::VideoStage,
 };
-use crate::state::PlayerState;
+use crate::state::{format_time, NavSection, PlaybackEngine, PlayerState, StageMode};
+use dioxus::html::HasFileData;
 use dioxus::prelude::*;
+use dioxus_icons::lucide::{Upload, X};
 
 mod components;
+mod effects;
 mod state;
+mod theme;
 
 fn main() {
-    dioxus::launch(App);
+    #[cfg(feature = "desktop")]
+    {
+        use dioxus::desktop::{Config, WindowBuilder};
+        let window = WindowBuilder::new()
+            .with_title("VLC")
+            .with_decorations(false)
+            .with_resizable(true);
+        let config = Config::new().with_window(window).with_menu(None);
+        dioxus::LaunchBuilder::desktop()
+            .with_cfg(config)
+            .launch(App);
+    }
+    #[cfg(all(feature = "native", not(feature = "desktop")))]
+    {
+        use dioxus::native::{Config, WindowAttributes};
+        let attrs = WindowAttributes::default()
+            .with_title("VLC")
+            .with_decorations(false)
+            .with_resizable(true);
+        let config = Config::new().with_window_attributes(attrs);
+        dioxus::native::launch_cfg(App, vec![], vec![Box::new(config)]);
+    }
+    #[cfg(not(any(feature = "desktop", feature = "native")))]
+    {
+        dioxus::launch(App);
+    }
 }
 
 #[component]
 pub fn App() -> Element {
-    let state = use_context_provider(PlayerState::new);
-    let theme_attr = if (state.dark_mode)() { "dark" } else { "light" };
+    let mut state = use_context_provider(PlayerState::new);
+    let theme_attr = (state.theme_mode)().as_attr();
+    let accent_attr = (state.accent_preset)().as_attr();
+    let dir_attr = (state.layout_dir)().as_attr();
+    let high_contrast = if state.settings.read().high_contrast {
+        "true"
+    } else {
+        "false"
+    };
+    let hide_ui = (state.hide_ui)();
+    let osd = (state.osd_message)();
+    let current = state.current_item();
+    let resume_secs = ((f64::from(current.duration_secs) * current.resume_pct) / 100.0) as u32;
+    let show_resume_pill = state.settings.read().resume_behavior == "Ask"
+        && state.settings.read().remember_playback_pos
+        && !(state.resume_pill_dismissed)()
+        && current.resume_pct > 5.0
+        && current.resume_pct < 95.0
+        && (state.active_section)() != NavSection::Settings
+        && !hide_ui;
 
     rsx! {
         document::Stylesheet { href: dioxus_components::THEME }
         document::Stylesheet { href: asset!("/assets/vlc.css") }
         div {
-            class: "vlc-shell",
+            class: if hide_ui { "vlc-shell vlc-root vlc-ui-hidden" } else { "vlc-shell vlc-root" },
+            "data-testid": "vlc-root",
             "data-vlc-theme": theme_attr,
             "data-theme": theme_attr,
-            if !(state.mini_player)() {
+            "data-accent": accent_attr,
+            "data-high-contrast": high_contrast,
+            dir: dir_attr,
+            tabindex: 0,
+            ondragover: move |evt| {
+                evt.prevent_default();
+                if !(state.drag_active)() {
+                    state.drag_active.set(true);
+                }
+            },
+            ondragleave: move |_| {
+                state.drag_active.set(false);
+            },
+            ondrop: move |evt| {
+                evt.prevent_default();
+                state.drag_active.set(false);
+                let files: Vec<String> = evt.files().into_iter().map(|f| f.name()).collect();
+                state.ingest_local_files(files);
+            },
+            oncontextmenu: move |evt| {
+                evt.prevent_default();
+                let coords = evt.client_coordinates();
+                state.context_menu_pos.set((coords.x, coords.y));
+                state.context_menu_open.set(true);
+                state.cone_menu_open.set(false);
+            },
+            onkeydown: move |evt: KeyboardEvent| {
+                let mods = evt.modifiers();
+                let key = evt.key();
+                let ctrl_or_meta = mods.ctrl() || mods.meta();
+
+                if mods.alt() && key == Key::Named(NamedKey::ArrowLeft) && state.can_go_back() {
+                    evt.prevent_default();
+                    state.go_back();
+                } else if mods.alt() && key == Key::Named(NamedKey::ArrowRight) && state.can_go_forward() {
+                    evt.prevent_default();
+                    state.go_forward();
+                } else if ctrl_or_meta && mods.shift() && matches!(key, Key::Character(ref c) if c.eq_ignore_ascii_case("b")) {
+                    evt.prevent_default();
+                    state.perf_hud_open.toggle();
+                    state.show_osd("Ctrl+Shift+B", "Benchmark HUD");
+                } else if ctrl_or_meta && matches!(key, Key::Character(ref c) if c.eq_ignore_ascii_case("k")) {
+                    evt.prevent_default();
+                    state.command_open.toggle();
+                } else if ctrl_or_meta && matches!(key, Key::Character(ref c) if c == "\\") {
+                    evt.prevent_default();
+                    state.hide_ui.toggle();
+                    state.show_osd("Ctrl+\\", if (state.hide_ui)() { "UI Hidden" } else { "UI Visible" });
+                } else if ctrl_or_meta && matches!(key, Key::Character(ref c) if c.eq_ignore_ascii_case("p")) {
+                    evt.prevent_default();
+                    state.navigate_to(NavSection::Settings);
+                    state.show_osd("Ctrl+P", "Settings");
+                } else if ctrl_or_meta && matches!(key, Key::Character(ref c) if c.eq_ignore_ascii_case("b")) {
+                    evt.prevent_default();
+                    state.queue_open.toggle();
+                    state.show_osd("Ctrl+B", "Queue & Bookmarks");
+                } else if ctrl_or_meta && matches!(key, Key::Character(ref c) if c.eq_ignore_ascii_case("o")) {
+                    evt.prevent_default();
+                    state.navigate_to(NavSection::Folders);
+                    state.show_osd("Ctrl+O", "Folders");
+                } else if ctrl_or_meta && matches!(key, Key::Character(ref c) if c.eq_ignore_ascii_case("n")) {
+                    evt.prevent_default();
+                    state.navigate_to(NavSection::Network);
+                    state.show_osd("Ctrl+N", "Network Streams");
+                } else if ctrl_or_meta && matches!(key, Key::Character(ref c) if c.eq_ignore_ascii_case("e")) {
+                    evt.prevent_default();
+                    state.eq_open.toggle();
+                    state.subtitles_open.set(false);
+                    state.show_osd("Ctrl+E", "Equalizer & Effects");
+                } else if ctrl_or_meta && matches!(key, Key::Character(ref c) if c.eq_ignore_ascii_case("h")) {
+                    evt.prevent_default();
+                    let next_mini = !(state.mini_player)();
+                    state.mini_player.set(next_mini);
+                    state.stage_mode.set(if next_mini {
+                        StageMode::MiniPlayer
+                    } else {
+                        StageMode::Embedded
+                    });
+                    state.show_osd("Ctrl+H", if next_mini { "Mini Player" } else { "Standard View" });
+                } else if key == Key::Named(NamedKey::Escape) {
+                    state.command_open.set(false);
+                    state.eq_open.set(false);
+                    state.subtitles_open.set(false);
+                    state.perf_hud_open.set(false);
+                    state.customize_open.set(false);
+                    state.cone_menu_open.set(false);
+                    state.context_menu_open.set(false);
+                    state.onboarding_open.set(false);
+                    state.hide_ui.set(false);
+                    state.mobile_more_open.set(false);
+                    state.osd_message.set(None);
+                } else if !ctrl_or_meta && !(state.command_open)() {
+                    match key {
+                        Key::Character(ref c) if c == " " => {
+                            evt.prevent_default();
+                            state.toggle_play();
+                            state.show_osd("Space", if (state.is_playing)() { "Play" } else { "Pause" });
+                        }
+                        Key::Character(ref c) if c.eq_ignore_ascii_case("f") => {
+                            let next = if (state.stage_mode)() == StageMode::Fullscreen {
+                                StageMode::Embedded
+                            } else {
+                                StageMode::Fullscreen
+                            };
+                            state.stage_mode.set(next);
+                            state.show_osd("F", if next == StageMode::Fullscreen { "Fullscreen" } else { "Windowed" });
+                        }
+                        Key::Character(ref c) if c.eq_ignore_ascii_case("m") => {
+                            if (state.volume_pct)() > 0.0 {
+                                state.set_volume(0.0);
+                                state.show_osd("M", "Muted");
+                            } else {
+                                state.set_volume(100.0);
+                                state.show_osd("M", "Volume 100%");
+                            }
+                        }
+                        Key::Character(ref c) if c.eq_ignore_ascii_case("v") => {
+                            let next = match (state.subtitle_track)().as_str() {
+                                "en" => "ur",
+                                "ur" => "ar",
+                                "ar" => "off",
+                                _ => "en",
+                            };
+                            state.subtitle_track.set(next.to_string());
+                            state.show_osd("V", format!("Subtitles: {next}"));
+                        }
+                        Key::Character(ref c) if c.eq_ignore_ascii_case("b") => {
+                            let next = match (state.audio_track)().as_str() {
+                                "en-51" => "en-stereo",
+                                "en-stereo" => "commentary",
+                                _ => "en-51",
+                            };
+                            state.audio_track.set(next.to_string());
+                            state.show_osd("B", format!("Audio: {next}"));
+                        }
+                        Key::Character(ref c) if c.eq_ignore_ascii_case("g") => {
+                            let next = (state.subtitle_delay_ms)() - 50;
+                            state.subtitle_delay_ms.set(next);
+                            state.show_osd("G", format!("Sub Delay {next:+}ms"));
+                        }
+                        Key::Character(ref c) if c.eq_ignore_ascii_case("h") => {
+                            let next = (state.subtitle_delay_ms)() + 50;
+                            state.subtitle_delay_ms.set(next);
+                            state.show_osd("H", format!("Sub Delay {next:+}ms"));
+                        }
+                        Key::Character(ref c) if c.eq_ignore_ascii_case("s") => {
+                            state.is_playing.set(false);
+                            state.position_secs.set(0.0);
+                            state.show_osd("S", "Stopped");
+                        }
+                        Key::Character(ref c) if c.eq_ignore_ascii_case("e") => {
+                            state.seek((state.position_secs)() + 1.0);
+                            state.show_osd("E", "Next Frame");
+                        }
+                        Key::Character(ref c) if c.eq_ignore_ascii_case("n") => {
+                            let len = state.library.read().len().max(1);
+                            let next = ((state.active_index)() + 1) % len;
+                            state.active_index.set(next);
+                            state.position_secs.set(0.0);
+                            state.show_osd("N", "Next Track");
+                        }
+                        Key::Character(ref c) if c.eq_ignore_ascii_case("p") => {
+                            let len = state.library.read().len().max(1);
+                            let cur = (state.active_index)();
+                            let prev = if cur == 0 { len - 1 } else { cur - 1 };
+                            state.active_index.set(prev);
+                            state.position_secs.set(0.0);
+                            state.show_osd("P", "Previous Track");
+                        }
+                        _ => {}
+                    }
+                }
+            },
+
+            // Full-window Drag & Drop Media Overlay
+            if (state.drag_active)() {
+                div {
+                    class: "vlc-dropzone-overlay",
+                    "data-testid": "media-dropzone-overlay",
+                    div { class: "vlc-dropzone-card",
+                        div { class: "vlc-dropzone-icon",
+                            Upload { size: "26px" }
+                        }
+                        h3 { "Drop media files to play" }
+                        p { "Supports MP4, MKV, WebM, MP3, FLAC, WAV, and .SRT / .VTT subtitles" }
+                    }
+                }
+            }
+
+            // Keypress OSD Pill (top-center, dismissible)
+            if let Some((kbd, msg)) = osd {
+                div {
+                    class: "vlc-keypress-osd",
+                    "data-testid": "keypress-osd",
+                    onclick: move |_| state.osd_message.set(None),
+                    span { class: "vlc-osd-key vlc-mono", "{kbd}" }
+                    span { class: "vlc-osd-sep", "·" }
+                    span { class: "vlc-osd-msg", "{msg}" }
+                    button {
+                        class: "vlc-osd-close",
+                        r#type: "button",
+                        aria_label: "Dismiss notification",
+                        onclick: move |evt| {
+                            evt.stop_propagation();
+                            state.osd_message.set(None);
+                        },
+                        X { size: "12px" }
+                    }
+                }
+            }
+
+            // "Continue from XX:XX?" Resume Pill
+            if show_resume_pill {
+                div {
+                    class: "vlc-resume-pill",
+                    "data-testid": "resume-pill",
+                    span { class: "vlc-resume-text",
+                        "Continue from "
+                        strong { class: "vlc-mono", "{format_time(resume_secs)}" }
+                        "?"
+                    }
+                    button {
+                        class: "vlc-resume-yes",
+                        r#type: "button",
+                        onclick: move |_| {
+                            state.seek(f64::from(resume_secs));
+                            state.is_playing.set(true);
+                            state.resume_pill_dismissed.set(true);
+                            state.show_osd("Resume", format!("Jumped to {}", format_time(resume_secs)));
+                        },
+                        "Continue"
+                    }
+                    button {
+                        class: "vlc-resume-no",
+                        r#type: "button",
+                        onclick: move |_| state.resume_pill_dismissed.set(true),
+                        "Dismiss"
+                    }
+                }
+            }
+
+            if hide_ui {
+                div { class: "vlc-hide-ui-stage",
+                    VideoStage {}
+                    button {
+                        class: "vlc-restore-ui-pill",
+                        r#type: "button",
+                        onclick: move |_| state.hide_ui.set(false),
+                        "Show Interface (Ctrl+\\)"
+                    }
+                }
+            } else if (state.mini_player)() {
+                WindowResizeHandles {}
+            TopBar {}
+                VideoStage {}
+            } else {
+                TopBar {}
                 div { class: "vlc-body",
                     LibrarySidebar {}
                     MainStage {}
                     QueueDrawer {}
                 }
             }
+
+            ConeMenu {}
+            ContextMenu {}
+            OnboardingWizard {}
+            CommandPalette {}
             EqualizerPopover {}
-            PlayerBar {}
+            SubtitlesPanel {}
+            PerfHud {}
+            CustomizePlayerModal {}
+            if !hide_ui {
+                PlayerBar {}
+                MobileNavAndSheets {}
+            }
         }
     }
 }
@@ -40,12 +368,158 @@ pub fn App() -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::{AccentPreset, LayoutDir, ThemeMode};
 
     #[test]
     fn vlc_shell_renders_with_dioxus_ui_via_ssr() {
         let html = dioxus_ssr::render_element(rsx! { App {} });
-        assert!(html.contains("VLC UI"));
+        assert!(html.contains("vlc-topbar"));
+        assert!(html.contains("nav-home"));
         assert!(html.contains("Sintel (Open Movie)"));
         assert!(html.contains("Playback controls"));
+        assert!(html.contains("Continue Watching"));
+        assert!(html.contains("Listen Again"));
+        assert!(html.contains(r#"data-testid="vlc-topbar""#));
+        assert!(html.contains(r#"data-testid="resume-pill""#));
+    }
+
+    #[test]
+    fn theme_system_exposes_9_accents_and_rtl_toggle() {
+        assert_eq!(AccentPreset::ALL.len(), 9);
+        assert_eq!(ThemeMode::Dark.next(), ThemeMode::Light);
+        assert_eq!(ThemeMode::Light.next(), ThemeMode::System);
+        assert_eq!(ThemeMode::System.next(), ThemeMode::Dark);
+        assert_eq!(LayoutDir::Ltr.toggle(), LayoutDir::Rtl);
+    }
+
+    #[test]
+    fn waveform_path_is_deterministic_and_non_empty() {
+        let p1 = crate::components::waveform::build_waveform_path("midnight-synth");
+        let p2 = crate::components::waveform::build_waveform_path("midnight-synth");
+        assert_eq!(p1, p2);
+        assert!(p1.starts_with('M'));
+    }
+
+    #[test]
+    fn video_effects_generates_blitz_safe_filter_and_transform() {
+        let mut fx = crate::effects::VideoEffectsState::default();
+        assert_eq!(fx.css_filter(), "none");
+        fx.enabled = true;
+        fx.brightness = 1.3;
+        fx.rotation = crate::effects::VideoRotation::Deg90;
+        fx.flip_h = true;
+        assert!(fx.css_filter().contains("brightness(1.30)"));
+        assert_eq!(fx.css_transform(), "rotate(90deg) scaleX(-1) scaleY(1)");
+    }
+
+    #[test]
+    fn default_profiles_match_five_juxtopposed_presets() {
+        let profiles = crate::state::default_player_profiles();
+        assert_eq!(profiles.len(), 5);
+        let names: Vec<&str> = profiles.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["Default", "Movies", "Shows", "Music", "Work"]);
+    }
+
+    #[test]
+    fn settings_state_defaults_match_vlc_redesign_spec() {
+        let cfg = crate::state::SettingsState::default();
+        assert_eq!(cfg.max_volume_pct, 200);
+        assert_eq!(cfg.resume_behavior, "Ask");
+        assert!(cfg.show_keypress_osd);
+        assert!(cfg.ext_iptv);
+        assert!(!cfg.volume_bar_style);
+    }
+
+    #[test]
+    fn nav_sections_include_recent_playlists_and_folders() {
+        assert_eq!(NavSection::Recent.label(), "Recent");
+        assert_eq!(NavSection::Playlists.label(), "Playlists");
+        assert_eq!(NavSection::Folders.label(), "Folders");
+        assert_eq!(NavSection::Settings.label(), "Settings");
+    }
+
+    #[test]
+    fn settings_view_renders_all_13_categories_via_ssr() {
+        #[component]
+        fn SettingsHarness() -> Element {
+            let mut st = use_context_provider(PlayerState::new);
+            st.active_section.set(NavSection::Settings);
+            rsx! { crate::components::settings_view::SettingsView {} }
+        }
+        let html = dioxus_ssr::render_element(rsx! { SettingsHarness {} });
+        for cat in [
+            "General",
+            "Interface",
+            "Privacy",
+            "Controls",
+            "Playback",
+            "Video",
+            "Audio",
+            "Subtitles",
+            "Library",
+            "Network",
+            "Performance",
+            "Recording",
+            "Extensions",
+        ] {
+            assert!(html.contains(cat), "Missing settings category: {cat}");
+        }
+    }
+
+    #[test]
+    fn downloads_view_renders_ytdlp_workspace_via_ssr() {
+        #[component]
+        fn DlHarness() -> Element {
+            let mut st = use_context_provider(PlayerState::new);
+            st.active_section.set(NavSection::Downloads);
+            rsx! { crate::components::downloads_view::DownloadsView {} }
+        }
+        let html = dioxus_ssr::render_element(rsx! { DlHarness {} });
+        assert!(html.contains("Media Downloader"));
+        assert!(html.contains("yt-dlp"));
+        assert!(html.contains("Sintel (4K HDR Remaster)"));
+    }
+
+    #[test]
+    fn classify_local_file_detects_video_audio_and_subtitles() {
+        use crate::state::{classify_local_file, LocalFileAction, MediaKind};
+
+        match classify_local_file("interstellar_4k.mkv") {
+            LocalFileAction::Media(item) => {
+                assert_eq!(item.kind, MediaKind::Video);
+                assert_eq!(item.title, "interstellar 4k");
+                assert!(item.codec.contains("MKV"));
+            }
+            _ => panic!("expected video MediaItem"),
+        }
+
+        match classify_local_file("lofi-beats.flac") {
+            LocalFileAction::Media(item) => {
+                assert_eq!(item.kind, MediaKind::Audio);
+                assert!(item.codec.contains("FLAC"));
+            }
+            _ => panic!("expected audio MediaItem"),
+        }
+
+        match classify_local_file("english.srt") {
+            LocalFileAction::Subtitle(sub) => assert_eq!(sub, "english.srt"),
+            _ => panic!("expected Subtitle action"),
+        }
+    }
+
+    #[test]
+    fn control_categories_cover_all_17_palette_controls() {
+        use crate::state::{ControlCategory, PlayerControlId};
+
+        let total: usize = ControlCategory::ALL
+            .iter()
+            .map(|cat| {
+                PlayerControlId::PALETTE
+                    .iter()
+                    .filter(|ctrl| ctrl.category() == *cat)
+                    .count()
+            })
+            .sum();
+        assert_eq!(total, 17);
     }
 }

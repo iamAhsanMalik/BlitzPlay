@@ -1,24 +1,37 @@
-# Cross-Platform Benchmark & `dioxus-ui` Gap Tracker
+# `vlc-ui` Benchmark & `dioxus-ui` Component Gap Tracker
 
-Track real-world startup speed, memory usage, frame pacing, CSS compatibility, and missing `dioxus-ui` components across **Web**, **Desktop**, and **Blitz (Native)**.
+This document tracks **multi-platform parity (Web, Desktop, Blitz Native)** and every component missing from [`iamAhsanMalik/dioxus-ui`](https://github.com/iamAhsanMalik/dioxus-ui) discovered while implementing Juxtopposed's **VLC Redesign (Community)** (CC BY 4.0).
 
-## Target Matrix
+## 1. Platform & Architecture Rules
 
-| Metric | Web (WASM) | Desktop (WebView) | Blitz (Native) |
-| --- | --- | --- | --- |
-| Cold startup (ms) | _pending_ | _pending_ | _pending_ |
-| Idle RAM (MB) | _pending_ | _pending_ | _pending_ |
-| Active seek / EQ drag FPS | _pending_ | _pending_ | _pending_ |
-| Release binary / bundle size | _pending_ | _pending_ | _pending_ |
-| `backdrop-filter` support | Supported | Supported | Verify fallback |
-| Pure-Rust zero-`eval` interactions | Verified | Verified | Verified |
-
-## Missing / Upstream `dioxus-ui` Component Log
-
-| Feature in `vlc-ui` | Status | Upstream `dioxus-ui` Action |
+| Check | Status | Notes |
 | --- | --- | --- |
-| Seek bar + 0–200% volume slider | Using `dioxus_components::slider::Slider` | Check vertical orientation + hover preview tooltip |
-| Right drawer (Queue / Chapters / Bookmarks) | Using `dioxus_components::tabs::Tabs` | Wire `DragAndDropList` for queue reorder in Phase 4 |
-| 10-band Equalizer sliders | Using `dioxus_components::slider::Slider` + `Switch` | Verify compact vertical slider ergonomics in `dioxus-ui` |
-| Waveform audio scrubber | Planned (Phase 3) | Evaluate adding a dedicated `Waveform` / canvas scrubber in `dioxus-ui` |
-| Subtitle sync timeline | Planned (Phase 3) | Evaluate `Timeline` / range scrubber extension in `dioxus-ui` |
+| Dioxus version | `0.8.0-alpha.4` | Pinned to `d2a18ae3dc7a4cf51ed684e074e38590a46334ee` |
+| Rust toolchain | `1.98.1` | Cutting-edge alignment with `dioxus-ui` CI |
+| `document::eval` calls | **0** | Pure Rust + declarative RSX attributes across all 11 PRs |
+| Blitz CSS safety | **Pass** | Zero `:has()`, zero `color-mix()`, zero `position: sticky`, zero `overflow: auto`, solid RGBA popover fallbacks |
+| Keyboard & RTL | **Pass** | `Ctrl+K` Command Palette, `Ctrl+Shift+B` Perf HUD, `Escape` panel dismiss, `PageUp`/`PageDown` TV channel switch, `dir="rtl"` mirroring with `.vlc-bidi-ltr` timecodes |
+
+## 2. `dioxus-ui` Components Used in `vlc-ui`
+
+- `dioxus_components::THEME` (base stylesheet)
+- `Badge` (`BadgeVariant::Primary`, `BadgeVariant::Secondary`)
+- `Command` (`Command`, `CommandInput`, `CommandList`, `CommandGroup`, `CommandItem`, `CommandEmpty`)
+- `DataGrid` (`DataGrid`, `GridColumn`)
+- `Kbd`, `KbdGroup`
+- `Progress`
+- `Settings` (`Settings`, `SettingsSearch`, `SettingsSidebar`, `SettingsNavItem`, `SettingsContent`, `SettingsSection`, `SettingsGroup`, `SettingsItem`, `SettingsItemTitle`, `SettingsItemDescription`, `SettingsItemControl`)
+- `Slider`
+- `Switch`
+- `Tabs` (`Tabs`, `TabList`, `TabTrigger`, `TabContent`)
+
+## 3. Upstream `dioxus-ui` Component Gaps to Build Next
+
+Per our **`dioxus-ui`-first rule**, the following reusable primitives were prototyped in `vlc-ui` and should be upstreamed into `iamAhsanMalik/dioxus-ui`:
+
+1. **`VerticalSlider` / Bipolar Center-Zero EQ Slider** — `dioxus-ui`'s `Slider` is horizontal-only; a Blitz-safe vertical slider with center-zero fill (`-20 dB..+20 dB`) is needed for audio mixers and equalizers.
+2. **`DirectionProvider` (RTL)** — Declarative `dir="rtl"` context provider that mirrors arrow-key roving order and directional icons without `document::eval`.
+3. **`AccentSwatchGrid`** — Accessible radio-grid preset picker for multi-accent themes (complementing free-form color pickers).
+4. **`FloatingPanel` (Non-Anchor Popover)** — Non-blocking viewport-anchored floating panel that works on Blitz (where CSS Anchor Positioning `anchor()` is not yet supported).
+5. **`WaveformScrubber`** — Pure-Rust 2-layer compound-SVG audio scrubber (4 DOM nodes, 1 style update per tick) for media apps.
+6. **`TimelineGrid` (EPG / Gantt)** — Windowed horizontal time-axis grid with absolute integer pixel slots and a live current-time marker.

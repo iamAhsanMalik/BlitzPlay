@@ -1,6 +1,18 @@
-use crate::state::{format_time, use_player_state};
+use crate::state::{
+    format_time, use_player_state, BookmarkItem, MediaKind, PlaybackEngine, RepeatMode,
+};
 use dioxus::prelude::*;
+use dioxus_components::badge::{Badge, BadgeVariant};
+use dioxus_components::drag_and_drop_list::DragAndDropList;
 use dioxus_components::tabs::{TabContent, TabList, TabTrigger, Tabs};
+use dioxus_icons::lucide::{Bookmark, BookmarkPlus, Film, Music, Play, Repeat, Shuffle, Trash2, X};
+
+const CHAPTERS: [(&str, u32, u32); 4] = [
+    ("Opening Sequence", 0, 135),
+    ("Into the Storm", 135, 340),
+    ("Dragon's Lair", 340, 670),
+    ("Epilogue & Credits", 670, 888),
+];
 
 #[component]
 pub fn QueueDrawer() -> Element {
@@ -9,46 +21,258 @@ pub fn QueueDrawer() -> Element {
         return rsx! {};
     }
 
+    let mut bookmark_note = use_signal(String::new);
     let items = state.library.read().clone();
     let active_idx = (state.active_index)();
+    let current = state.current_item();
+    let shuffle = (state.queue_shuffle)();
+    let repeat = (state.repeat_mode)();
+    let pos = (state.position_secs)() as u32;
+    let bookmarks = state.bookmarks.read().clone();
+
+    let active_chapter_idx = CHAPTERS
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, (_, start, _))| pos >= *start)
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+
+    let queue_dnd_items: Vec<Element> = items
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(idx, item)| {
+            let is_active = idx == active_idx;
+            let is_video = item.kind == MediaKind::Video;
+            let title = item.title.clone();
+            let meta = format!("{} · {}", item.resolution, format_time(item.duration_secs));
+            rsx! {
+                div {
+                    key: "dnd-q-{item.id}-{idx}",
+                    class: if is_active { "vlc-dnd-queue-row vlc-dnd-queue-active" } else { "vlc-dnd-queue-row" },
+                    onclick: move |_| {
+                        state.active_index.set(idx);
+                        state.position_secs.set(0.0);
+                        state.is_playing.set(true);
+                    },
+                    span { class: "vlc-dnd-queue-icon",
+                        if is_active {
+                            Play { size: "12px" }
+                        } else if is_video {
+                            Film { size: "13px" }
+                        } else {
+                            Music { size: "13px" }
+                        }
+                    }
+                    div { class: "vlc-dnd-queue-text",
+                        span { class: "vlc-dnd-queue-title", "{title}" }
+                        span { class: "vlc-dnd-queue-meta vlc-mono", "{meta}" }
+                    }
+                }
+            }
+        })
+        .collect();
+
+    let mut add_bookmark = move || {
+        let now = (state.position_secs)() as u32;
+        let custom = (bookmark_note)().trim().to_string();
+        let label = if custom.is_empty() {
+            format!("Scene at {}", format_time(now))
+        } else {
+            custom
+        };
+        state.bookmarks.write().push(BookmarkItem {
+            label: label.clone(),
+            time_secs: now,
+        });
+        bookmark_note.set(String::new());
+        state.show_osd("Bookmark", format!("{label} ({})", format_time(now)));
+    };
 
     rsx! {
-        aside { class: "vlc-drawer", aria_label: "Playback queue and chapters",
-            Tabs {
-                default_value: "queue".to_string(),
-                horizontal: true,
-                width: "100%",
+        aside {
+            class: "vlc-drawer",
+            "data-testid": "vlc-right-drawer",
+            aria_label: "Playback Queue, Chapters, and Bookmarks",
+
+            // Clean Drawer Header (title + count + single Close button)
+            div { class: "vlc-drawer-head",
+                div { class: "vlc-drawer-head-left",
+                    strong { class: "vlc-drawer-title", "Playback" }
+                    Badge { variant: BadgeVariant::Secondary, "{items.len()}" }
+                }
+                button {
+                    class: "vlc-icon-btn",
+                    r#type: "button",
+                    aria_label: "Close Playback panel",
+                    title: "Close panel",
+                    onclick: move |_| state.queue_open.set(false),
+                    X { size: "15px" }
+                }
+            }
+
+            Tabs { default_value: "queue".to_string(),
                 TabList {
                     TabTrigger { value: "queue".to_string(), index: 0usize, "Queue" }
                     TabTrigger { value: "chapters".to_string(), index: 1usize, "Chapters" }
                     TabTrigger { value: "bookmarks".to_string(), index: 2usize, "Bookmarks" }
                 }
-                TabContent { index: 0usize, value: "queue".to_string(),
-                    div { style: "display: flex; flex-direction: column; gap: 8px; margin-top: 12px;",
-                        for (idx, item) in items.into_iter().enumerate() {
-                            button {
-                                key: "{item.id}",
-                                class: if idx == active_idx { "vlc-queue-item vlc-queue-item-active" } else { "vlc-queue-item" },
-                                r#type: "button",
-                                onclick: move |_| {
-                                    state.active_index.set(idx);
-                                    state.position_secs.set(0.0);
-                                    state.is_playing.set(true);
-                                },
-                                span { style: "font-size: 0.82rem; font-weight: 500;", "{item.title}" }
-                                span { style: "font-size: 0.72rem; opacity: 0.75;", "{format_time(item.duration_secs)}" }
+
+                // 1. QUEUE TAB (Now Playing Card + dioxus-ui DragAndDropList)
+                TabContent { value: "queue".to_string(), index: 0usize,
+                    div { class: "vlc-drawer-pane",
+                        // Now Playing Highlight
+                        div { class: "vlc-drawer-now-card",
+                            span { class: "vlc-drawer-now-eyebrow", "NOW PLAYING" }
+                            div { class: "vlc-drawer-now-row",
+                                div { class: "vlc-drawer-now-info",
+                                    span { class: "vlc-drawer-now-title", "{current.title}" }
+                                    span { class: "vlc-drawer-now-sub vlc-mono",
+                                        "{format_time(pos)} / {format_time(current.duration_secs)} · {current.resolution}"
+                                    }
+                                }
+                            }
+                        }
+
+                        // Compact Queue Controls
+                        div { class: "vlc-drawer-toolbar",
+                            div { style: "display: flex; gap: 6px;",
+                                button {
+                                    r#type: "button",
+                                    class: if shuffle { "vlc-mini-btn vlc-chip-active" } else { "vlc-mini-btn" },
+                                    onclick: move |_| state.queue_shuffle.toggle(),
+                                    Shuffle { size: "12px" }
+                                    span { "Shuffle" }
+                                }
+                                button {
+                                    r#type: "button",
+                                    class: if repeat != RepeatMode::Off { "vlc-mini-btn vlc-chip-active" } else { "vlc-mini-btn" },
+                                    onclick: move |_| {
+                                        let next = (state.repeat_mode)().next();
+                                        state.repeat_mode.set(next);
+                                    },
+                                    Repeat { size: "12px" }
+                                    span { "{repeat.label()}" }
+                                }
+                            }
+                            span { class: "vlc-drawer-hint", "Drag to reorder" }
+                        }
+
+                        // Real dioxus-ui DragAndDropList
+                        div { class: "vlc-drawer-scroll",
+                            DragAndDropList {
+                                items: queue_dnd_items,
+                                is_removable: true,
+                                aria_label: Some("Playback queue items".to_string()),
                             }
                         }
                     }
                 }
-                TabContent { index: 1usize, value: "chapters".to_string(),
-                    p { style: "font-size: 0.82rem; color: var(--vlc-text-muted); margin-top: 12px;",
-                        "00:00 Opening · 04:12 Market · 09:45 Dragon Cave"
+
+                // 2. CHAPTERS TAB (Timeline Chapter Cards)
+                TabContent { value: "chapters".to_string(), index: 1usize,
+                    div { class: "vlc-drawer-pane",
+                        div { class: "vlc-drawer-section-head",
+                            span { class: "vlc-drawer-section-title", "{current.title}" }
+                            Badge { variant: BadgeVariant::Secondary, "Ch. {active_chapter_idx + 1} / {CHAPTERS.len()}" }
+                        }
+                        div { class: "vlc-drawer-scroll vlc-chapter-list",
+                            for (idx, (title, start, end)) in CHAPTERS.into_iter().enumerate() {
+                                {
+                                    let is_active = idx == active_chapter_idx;
+                                    let span_secs = end.saturating_sub(start).max(1);
+                                    let pct = if pos >= end {
+                                        100.0
+                                    } else if pos <= start {
+                                        0.0
+                                    } else {
+                                        ((pos - start) as f64 / span_secs as f64 * 100.0).clamp(0.0, 100.0)
+                                    };
+                                    rsx! {
+                                        button {
+                                            key: "ch-{idx}",
+                                            r#type: "button",
+                                            class: if is_active { "vlc-chapter-card vlc-chapter-card-active" } else { "vlc-chapter-card" },
+                                            onclick: move |_| state.seek(f64::from(start)),
+                                            div { class: "vlc-chapter-top",
+                                                span { class: "vlc-chapter-num vlc-mono", "{idx + 1:02}" }
+                                                div { class: "vlc-chapter-info",
+                                                    span { class: "vlc-chapter-title", "{title}" }
+                                                    span { class: "vlc-chapter-range vlc-mono",
+                                                        "{format_time(start)} – {format_time(end)}"
+                                                    }
+                                                }
+                                                if is_active {
+                                                    span { class: "vlc-chapter-live", "Active" }
+                                                }
+                                            }
+                                            div { class: "vlc-chapter-bar",
+                                                div { class: "vlc-chapter-bar-fill", style: "width: {pct:.1}%;" }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-                TabContent { index: 2usize, value: "bookmarks".to_string(),
-                    p { style: "font-size: 0.82rem; color: var(--vlc-text-muted); margin-top: 12px;",
-                        "No bookmarks saved yet."
+
+                // 3. BOOKMARKS TAB (Inline Add Form + Clean Timestamp Cards)
+                TabContent { value: "bookmarks".to_string(), index: 2usize,
+                    div { class: "vlc-drawer-pane",
+                        div { class: "vlc-bm-composer",
+                            input {
+                                class: "vlc-bm-input",
+                                r#type: "text",
+                                placeholder: "Note at {format_time(pos)}...",
+                                value: "{bookmark_note}",
+                                oninput: move |evt| bookmark_note.set(evt.value()),
+                                onkeydown: move |evt| {
+                                    if evt.code() == Code::Enter {
+                                        evt.prevent_default();
+                                        add_bookmark();
+                                    }
+                                },
+                            }
+                            button {
+                                class: "vlc-btn-accent vlc-bm-add-btn",
+                                r#type: "button",
+                                "data-testid": "add-bookmark-btn",
+                                onclick: move |_| add_bookmark(),
+                                BookmarkPlus { size: "13px" }
+                                span { "Save" }
+                            }
+                        }
+
+                        div { class: "vlc-drawer-scroll vlc-bm-list",
+                            if bookmarks.is_empty() {
+                                div { class: "vlc-bm-empty",
+                                    Bookmark { size: "18px" }
+                                    span { "No bookmarks yet. Save a timestamp above." }
+                                }
+                            }
+                            for (idx, bm) in bookmarks.into_iter().enumerate() {
+                                div { key: "bm-{idx}-{bm.time_secs}", class: "vlc-bm-card",
+                                    button {
+                                        class: "vlc-bm-jump",
+                                        r#type: "button",
+                                        onclick: move |_| state.seek(f64::from(bm.time_secs)),
+                                        span { class: "vlc-bm-time vlc-mono", "{format_time(bm.time_secs)}" }
+                                        span { class: "vlc-bm-label", "{bm.label}" }
+                                    }
+                                    button {
+                                        class: "vlc-icon-btn vlc-bm-del",
+                                        r#type: "button",
+                                        aria_label: "Delete bookmark",
+                                        onclick: move |_| {
+                                            state.bookmarks.write().remove(idx);
+                                        },
+                                        Trash2 { size: "13px" }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

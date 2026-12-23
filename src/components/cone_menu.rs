@@ -1,0 +1,184 @@
+use crate::state::{use_player_state, NavSection, PlaybackEngine, StageMode};
+use dioxus::prelude::*;
+use dioxus_icons::lucide::{
+    Captions, EyeOff, FolderOpen, Maximize2, Minimize2, Play, Radio, Settings, SlidersHorizontal,
+    Sparkles, Square, Wrench,
+};
+
+#[component]
+pub fn ConeMenu() -> Element {
+    let mut state = use_player_state();
+    if !(state.cone_menu_open)() {
+        return rsx! {};
+    }
+
+    rsx! {
+        div {
+            class: "vlc-menu-clickaway",
+            onclick: move |_| state.cone_menu_open.set(false),
+            div {
+                class: "vlc-cone-menu",
+                "data-testid": "vlc-cone-menu",
+                role: "menu",
+                onclick: move |evt| evt.stop_propagation(),
+
+                div { class: "vlc-menu-group-label", "Media & Playback" }
+                button {
+                    class: "vlc-menu-row",
+                    r#type: "button",
+                    onclick: move |_| {
+                        state.cone_menu_open.set(false);
+                        state.navigate_to(NavSection::Folders);
+                    },
+                    FolderOpen { size: "14px" }
+                    span { class: "vlc-menu-text", "Open File / Folder..." }
+                    span { class: "vlc-menu-kbd vlc-mono", "Ctrl+O" }
+                }
+                button {
+                    class: "vlc-menu-row",
+                    r#type: "button",
+                    onclick: move |_| {
+                        state.cone_menu_open.set(false);
+                        state.navigate_to(NavSection::Network);
+                    },
+                    Radio { size: "14px" }
+                    span { class: "vlc-menu-text", "Open Network Stream..." }
+                    span { class: "vlc-menu-kbd vlc-mono", "Ctrl+N" }
+                }
+                button {
+                    class: "vlc-menu-row",
+                    r#type: "button",
+                    onclick: move |_| {
+                        state.toggle_play();
+                        let label = if (state.is_playing)() { "Play" } else { "Pause" };
+                        state.show_osd("Space", label);
+                        state.cone_menu_open.set(false);
+                    },
+                    Play { size: "14px" }
+                    span { class: "vlc-menu-text", if (state.is_playing)() { "Pause" } else { "Play" } }
+                    span { class: "vlc-menu-kbd vlc-mono", "Space" }
+                }
+                button {
+                    class: "vlc-menu-row",
+                    r#type: "button",
+                    onclick: move |_| {
+                        state.is_playing.set(false);
+                        state.position_secs.set(0.0);
+                        state.show_osd("S", "Stopped");
+                        state.cone_menu_open.set(false);
+                    },
+                    Square { size: "14px" }
+                    span { class: "vlc-menu-text", "Stop" }
+                    span { class: "vlc-menu-kbd vlc-mono", "S" }
+                }
+
+                div { class: "vlc-menu-divider" }
+                div { class: "vlc-menu-group-label", "Audio, Video & Subtitles" }
+                button {
+                    class: "vlc-menu-row",
+                    r#type: "button",
+                    onclick: move |_| {
+                        state.eq_open.set(true);
+                        state.subtitles_open.set(false);
+                        state.cone_menu_open.set(false);
+                    },
+                    SlidersHorizontal { size: "14px" }
+                    span { class: "vlc-menu-text", "Equalizer & Video Effects" }
+                    span { class: "vlc-menu-kbd vlc-mono", "Ctrl+E" }
+                }
+                button {
+                    class: "vlc-menu-row",
+                    r#type: "button",
+                    onclick: move |_| {
+                        state.subtitles_open.set(true);
+                        state.eq_open.set(false);
+                        state.cone_menu_open.set(false);
+                    },
+                    Captions { size: "14px" }
+                    span { class: "vlc-menu-text", "Subtitles & Audio Tracks" }
+                    span { class: "vlc-menu-kbd vlc-mono", "V" }
+                }
+                button {
+                    class: "vlc-menu-row",
+                    r#type: "button",
+                    onclick: move |_| {
+                        let next = if (state.stage_mode)() == StageMode::Fullscreen {
+                            StageMode::Embedded
+                        } else {
+                            StageMode::Fullscreen
+                        };
+                        state.stage_mode.set(next);
+                        state.show_osd("F", if next == StageMode::Fullscreen { "Fullscreen" } else { "Windowed" });
+                        state.cone_menu_open.set(false);
+                    },
+                    Maximize2 { size: "14px" }
+                    span { class: "vlc-menu-text", "Toggle Fullscreen" }
+                    span { class: "vlc-menu-kbd vlc-mono", "F" }
+                }
+                button {
+                    class: "vlc-menu-row",
+                    r#type: "button",
+                    onclick: move |_| {
+                        let next_mini = !(state.mini_player)();
+                        state.mini_player.set(next_mini);
+                        state.stage_mode.set(if next_mini {
+                            StageMode::MiniPlayer
+                        } else {
+                            StageMode::Embedded
+                        });
+                        state.show_osd("Ctrl+H", if next_mini { "Mini Player" } else { "Standard View" });
+                        state.cone_menu_open.set(false);
+                    },
+                    Minimize2 { size: "14px" }
+                    span { class: "vlc-menu-text", "Mini Player Mode" }
+                    span { class: "vlc-menu-kbd vlc-mono", "Ctrl+H" }
+                }
+
+                div { class: "vlc-menu-divider" }
+                button {
+                    class: "vlc-menu-row",
+                    r#type: "button",
+                    onclick: move |_| {
+                        state.customize_open.set(true);
+                        state.cone_menu_open.set(false);
+                    },
+                    Wrench { size: "14px" }
+                    span { class: "vlc-menu-text", "Customize Player..." }
+                }
+                button {
+                    class: "vlc-menu-row",
+                    r#type: "button",
+                    onclick: move |_| {
+                        state.hide_ui.toggle();
+                        state.show_osd("Ctrl+\\", if (state.hide_ui)() { "UI Hidden" } else { "UI Visible" });
+                        state.cone_menu_open.set(false);
+                    },
+                    EyeOff { size: "14px" }
+                    span { class: "vlc-menu-text", if (state.hide_ui)() { "Show Interface" } else { "Hide Interface" } }
+                    span { class: "vlc-menu-kbd vlc-mono", "Ctrl+\\" }
+                }
+                button {
+                    class: "vlc-menu-row",
+                    r#type: "button",
+                    onclick: move |_| {
+                        state.navigate_to(NavSection::Settings);
+                        state.cone_menu_open.set(false);
+                    },
+                    Settings { size: "14px" }
+                    span { class: "vlc-menu-text", "Settings" }
+                    span { class: "vlc-menu-kbd vlc-mono", "Ctrl+P" }
+                }
+                button {
+                    class: "vlc-menu-row",
+                    r#type: "button",
+                    onclick: move |_| {
+                        state.onboarding_open.set(true);
+                        state.cone_menu_open.set(false);
+                    },
+                    Sparkles { size: "14px" }
+                    span { class: "vlc-menu-text", "Welcome Setup Wizard" }
+                }
+            }
+        }
+    }
+}
