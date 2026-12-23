@@ -1,0 +1,70 @@
+name: Native Bundle (Blitz)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bundle:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-nsis
+            os: windows-latest
+            platform: --windows
+            package_types: "--package-types nsis"
+            artifact_path: dist/native/*
+          - name: macos-dmg
+            os: macos-latest
+            platform: --macos
+            package_types: "--package-types dmg"
+            artifact_path: dist/native/*
+          - name: linux-appimage-deb
+            os: ubuntu-latest
+            platform: --linux
+            package_types: "--package-types appimage --package-types deb"
+            artifact_path: dist/native/*
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux native/Blitz system dependencies
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+            libxi-dev libxrandr-dev libvulkan-dev libfontconfig1-dev \
+            libssl-dev pkg-config fuse libfuse2
+
+      - uses: DioxusLabs/dioxus-ci/actions/setup-dioxus@v0.1.0
+        with:
+          toolchain: 1.98.1
+          dx-cli-version: 0.8.0-alpha.4
+          cache: "false"
+
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          cache-all-crates: "true"
+
+      - name: Bundle Blitz Native App (${{ matrix.name }})
+        run: |
+          dx bundle ${{ matrix.platform }} --renderer native --profile production ${{ matrix.package_types }} --out-dir dist/native
+
+      - name: Upload Native Bundle Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vlc-ui-blitz-${{ matrix.name }}
+          path: ${{ matrix.artifact_path }}
+          if-no-files-found: error
