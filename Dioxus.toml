@@ -3,22 +3,3 @@ name = "vlc-ui"
 
 [web.app]
 title = "VLC UI — Dioxus UI Showcase"
-
-# Native desktop bundler configuration (dx bundle / tauri-bundler)
-# Produces modern open-source installers: NSIS (.exe) / MSI on Windows,
-# DMG / .app on macOS, and AppImage / .deb / .rpm on Linux.
-[bundle]
-identifier = "com.iamahsanmalik.vlc-ui"
-publisher = "iamAhsanMalik"
-icon = ["assets/icon.png"]
-category = "Video"
-short_description = "Modern VLC Media Player Redesign built with Dioxus Native (Blitz)"
-long_description = "A cross-platform VLC Media Player redesign built with dioxus-ui and rendered natively with Blitz."
-
-[bundle.windows]
-digest_algorithm = "sha256"
-# Blitz renders natively (zero WebView2 dependency), so skip bundling the ~170 MB WebView2 installer
-webview_install_mode = "Skip"
-
-[bundle.deb]
-depends = []
