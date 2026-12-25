@@ -1,4 +1,5 @@
 /target
+/dist
 /dist-web
 /playwright/node_modules
 /playwright/playwright-report
