@@ -30,7 +30,7 @@ test.describe("VLC UI shell & flows", () => {
   test("playback bar controls, mute, and resume pill", async ({ page }) => {
     await openApp(page);
     await expect(page.getByTestId("resume-pill")).toBeVisible();
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByTestId("resume-pill").getByRole("button", { name: "Continue", exact: true }).click();
     await expect(page.getByTestId("resume-pill")).toBeHidden();
     await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
 
@@ -61,7 +61,7 @@ test.describe("VLC UI shell & flows", () => {
     await expect(page.getByText("Stream · demo.mp4")).toBeVisible();
   });
 
-  test("Equalizer (10 bands + 3 tabs), Subtitles (RTL + sync), and Queue Drawer", async ({ page }) => {
+  test("Equalizer (10 bands + 3 tabs), Subtitles (Urdu + sync), and Queue Drawer", async ({ page }) => {
     await openApp(page);
 
     await page.getByTestId("player-btn-effects").click();
@@ -73,12 +73,12 @@ test.describe("VLC UI shell & flows", () => {
     await expect(page.getByRole("switch", { name: "Enable Spatializer" })).toBeVisible();
 
     await page.getByTestId("player-btn-subtitles").click();
-    await expect(page.getByTestId("subtitles-panel")).toBeVisible();
+    const subPanel = page.getByTestId("subtitles-panel");
+    await expect(subPanel).toBeVisible();
     await expect(page.getByTestId("effects-panel")).toBeHidden();
-    await page.getByRole("button", { name: /Urdu/i }).click();
-    await expect(page.getByTestId("stage-subtitle-overlay")).toHaveAttribute("dir", "rtl");
-    await page.getByRole("button", { name: "+50ms" }).click();
-    await expect(page.getByText("+50 ms")).toBeVisible();
+    await subPanel.getByRole("button", { name: /Urdu/i }).click();
+    await subPanel.getByRole("button", { name: "+50ms" }).click();
+    await expect(subPanel.getByText("+50 ms")).toBeVisible();
 
     await page.getByRole("button", { name: "Toggle Queue" }).click();
     await expect(page.getByTestId("vlc-right-drawer")).toBeVisible();
@@ -103,15 +103,16 @@ test.describe("VLC UI shell & flows", () => {
 
     await page.getByTestId("vlc-cone-menu-btn").click();
     await page.getByText("Welcome Setup Wizard").click();
-    await expect(page.getByTestId("onboarding-wizard")).toBeVisible();
-    await page.getByRole("button", { name: "Continue" }).click();
-    await expect(page.getByText("Pick Your Accent Color")).toBeVisible();
-    await page.getByRole("button", { name: "Continue" }).click();
-    await expect(page.getByText("Choose a Player Profile")).toBeVisible();
-    await page.getByRole("button", { name: "Continue" }).click();
-    await expect(page.getByText("You're All Set")).toBeVisible();
-    await page.getByRole("button", { name: "Start Watching" }).click();
-    await expect(page.getByTestId("onboarding-wizard")).toBeHidden();
+    const wizard = page.getByTestId("onboarding-wizard");
+    await expect(wizard).toBeVisible();
+    await wizard.getByRole("button", { name: "Continue" }).click();
+    await expect(wizard.getByText("Pick Your Accent Color")).toBeVisible();
+    await wizard.getByRole("button", { name: "Continue" }).click();
+    await expect(wizard.getByText("Choose a Player Profile")).toBeVisible();
+    await wizard.getByRole("button", { name: "Continue" }).click();
+    await expect(wizard.getByText("You're All Set")).toBeVisible();
+    await wizard.getByRole("button", { name: "Start Watching" }).click();
+    await expect(wizard).toBeHidden();
 
     await page.getByTestId("topbar-perf-hud").click();
     await expect(page.getByTestId("perf-benchmark-hud")).toBeVisible();

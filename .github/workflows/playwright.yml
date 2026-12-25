@@ -13,7 +13,6 @@ on:
       - Cargo.lock
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    branches: [main]
     paths:
       - src/**
       - assets/**
@@ -153,4 +152,5 @@ jobs:
         with:
           name: playwright-report-${{ matrix.shardIndex }}
           path: playwright/playwright-report
+          if-no-files-found: ignore
           retention-days: 1
