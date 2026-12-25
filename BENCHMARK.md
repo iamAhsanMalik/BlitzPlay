@@ -1,4 +1,4 @@
-# `vlc-ui` Benchmark & `dioxus-ui` Component Gap Tracker
+# `BlitzPlay` Benchmark & `dioxus-ui` Component Gap Tracker
 
 This document tracks **multi-platform parity (Web, Desktop, Blitz Native)** and every component missing from [`iamAhsanMalik/dioxus-ui`](https://github.com/iamAhsanMalik/dioxus-ui) discovered while implementing Juxtopposed's **VLC Redesign (Community)** (CC BY 4.0).
 
@@ -12,7 +12,7 @@ This document tracks **multi-platform parity (Web, Desktop, Blitz Native)** and 
 | Blitz CSS safety | **Pass** | Zero `:has()`, zero `color-mix()`, zero `position: sticky`, zero `overflow: auto`, solid RGBA popover fallbacks |
 | Keyboard & RTL | **Pass** | `Ctrl+K` Command Palette, `Ctrl+Shift+B` Perf HUD, `Escape` panel dismiss, `PageUp`/`PageDown` TV channel switch, `dir="rtl"` mirroring with `.vlc-bidi-ltr` timecodes |
 
-## 2. `dioxus-ui` Components Used in `vlc-ui`
+## 2. `dioxus-ui` Components Used in `BlitzPlay`
 
 - `dioxus_components::THEME` (base stylesheet)
 - `Badge` (`BadgeVariant::Primary`, `BadgeVariant::Secondary`)
@@ -27,7 +27,7 @@ This document tracks **multi-platform parity (Web, Desktop, Blitz Native)** and 
 
 ## 3. Upstream `dioxus-ui` Component Gaps to Build Next
 
-Per our **`dioxus-ui`-first rule**, the following reusable primitives were prototyped in `vlc-ui` and should be upstreamed into `iamAhsanMalik/dioxus-ui`:
+Per our **`dioxus-ui`-first rule**, the following reusable primitives were prototyped in `BlitzPlay` and should be upstreamed into `iamAhsanMalik/dioxus-ui`:
 
 1. **`VerticalSlider` / Bipolar Center-Zero EQ Slider** — `dioxus-ui`'s `Slider` is horizontal-only; a Blitz-safe vertical slider with center-zero fill (`-20 dB..+20 dB`) is needed for audio mixers and equalizers.
 2. **`DirectionProvider` (RTL)** — Declarative `dir="rtl"` context provider that mirrors arrow-key roving order and directional icons without `document::eval`.

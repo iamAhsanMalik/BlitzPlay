@@ -121,15 +121,57 @@ pub fn HomeHub() -> Element {
                 div { class: "vlc-dropzone-card", "data-testid": "quick-open-dropzone",
                     FolderOpen { size: "24px" }
                     div { style: "display: flex; flex-direction: column; gap: 4px;",
-                        span { class: "vlc-media-title", "Drop media files or open a stream" }
+                        span { class: "vlc-media-title", "Drop media files or browse locally" }
                         span { class: "vlc-media-sub", "Supports MKV, MP4, FLAC, HLS (.m3u8), RTSP, and M3U playlists" }
                     }
-                    button {
-                        class: "vlc-quick-open-btn",
-                        r#type: "button",
-                        onclick: move |_| state.navigate_to(NavSection::Network),
-                        Radio { size: "14px" }
-                        span { "Open Network Stream" }
+                    div { style: "display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;",
+                        {
+                            #[cfg(all(feature = "native", not(feature = "desktop")))]
+                            {
+                                rsx! {
+                                    button {
+                                        class: "vlc-quick-open-btn",
+                                        r#type: "button",
+                                        "data-testid": "dropzone-browse-files",
+                                        onclick: move |_| crate::components::topbar::open_native_media_dialog(state),
+                                        FolderOpen { size: "14px" }
+                                        span { "Browse Files" }
+                                    }
+                                }
+                            }
+                            #[cfg(not(all(feature = "native", not(feature = "desktop"))))]
+                            {
+                                rsx! {
+                                    label {
+                                        class: "vlc-quick-open-btn",
+                                        "data-testid": "dropzone-browse-files",
+                                        input {
+                                            class: "vlc-sr-only-input",
+                                            r#type: "file",
+                                            multiple: true,
+                                            accept: "video/*,audio/*,.mkv,.mp4,.webm,.mov,.avi,.mp3,.flac,.wav,.ogg,.srt,.vtt,.ass",
+                                            onchange: move |evt| {
+                                                let files: Vec<String> = evt
+                                                    .files()
+                                                    .into_iter()
+                                                    .map(|f| f.name())
+                                                    .collect();
+                                                state.ingest_local_files(files);
+                                            },
+                                        }
+                                        FolderOpen { size: "14px" }
+                                        span { "Browse Files" }
+                                    }
+                                }
+                            }
+                        }
+                        button {
+                            class: "vlc-quick-open-btn",
+                            r#type: "button",
+                            onclick: move |_| state.navigate_to(NavSection::Network),
+                            Radio { size: "14px" }
+                            span { "Open Network Stream" }
+                        }
                     }
                 }
 

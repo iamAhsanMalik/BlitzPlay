@@ -1,19 +1,19 @@
 [application]
-name = "vlc-ui"
+name = "blitzplay"
 
 [web.app]
-title = "VLC UI — Dioxus UI Showcase"
+title = "BlitzPlay — Native Media Player"
 
 # Native desktop bundler configuration (dx bundle / tauri-bundler)
 # Produces modern open-source installers: NSIS (.exe) / MSI on Windows,
 # DMG / .app on macOS, and AppImage / .deb / .rpm on Linux.
 [bundle]
-identifier = "com.iamahsanmalik.vlc-ui"
+identifier = "com.iamahsanmalik.blitzplay"
 publisher = "iamAhsanMalik"
 icon = ["assets/icon.png"]
 category = "Video"
-short_description = "Modern VLC Media Player Redesign built with Dioxus Native (Blitz)"
-long_description = "A cross-platform VLC Media Player redesign built with dioxus-ui and rendered natively with Blitz."
+short_description = "Modern cross-platform media player built with Dioxus Native (Blitz)"
+long_description = "BlitzPlay is a high-performance cross-platform media player built with Dioxus 0.8, dioxus-ui, and rendered natively with Blitz."
 
 [bundle.windows]
 digest_algorithm = "sha256"

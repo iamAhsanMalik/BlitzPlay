@@ -115,20 +115,40 @@ pub fn SubtitlesPanel() -> Element {
                                     oninput: move |evt| track_filter.set(evt.value()),
                                 }
                             }
-                            label {
-                                class: "vlc-sub-load-btn",
-                                title: "Load external .srt, .vtt, or .ass subtitle file",
-                                input {
-                                    class: "vlc-sr-only-input",
-                                    r#type: "file",
-                                    accept: ".srt,.vtt,.ass,.ssa",
-                                    onchange: move |evt| {
-                                        let files: Vec<String> = evt.files().into_iter().map(|f| f.name()).collect();
-                                        state.ingest_local_files(files);
-                                    },
+                            {
+                                #[cfg(all(feature = "native", not(feature = "desktop")))]
+                                {
+                                    rsx! {
+                                        button {
+                                            class: "vlc-sub-load-btn",
+                                            r#type: "button",
+                                            title: "Load external .srt, .vtt, or .ass subtitle file",
+                                            onclick: move |_| crate::components::topbar::open_native_media_dialog(state),
+                                            FolderOpen { size: "13px" }
+                                            span { "Load .SRT" }
+                                        }
+                                    }
                                 }
-                                FolderOpen { size: "13px" }
-                                span { "Load .SRT" }
+                                #[cfg(not(all(feature = "native", not(feature = "desktop"))))]
+                                {
+                                    rsx! {
+                                        label {
+                                            class: "vlc-sub-load-btn",
+                                            title: "Load external .srt, .vtt, or .ass subtitle file",
+                                            input {
+                                                class: "vlc-sr-only-input",
+                                                r#type: "file",
+                                                accept: ".srt,.vtt,.ass,.ssa",
+                                                onchange: move |evt| {
+                                                    let files: Vec<String> = evt.files().into_iter().map(|f| f.name()).collect();
+                                                    state.ingest_local_files(files);
+                                                },
+                                            }
+                                            FolderOpen { size: "13px" }
+                                            span { "Load .SRT" }
+                                        }
+                                    }
+                                }
                             }
                         }
 

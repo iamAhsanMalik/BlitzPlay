@@ -56,8 +56,8 @@ pub fn TopBar() -> Element {
                     class: if (state.cone_menu_open)() { "vlc-cone-btn vlc-cone-btn-active" } else { "vlc-cone-btn" },
                     r#type: "button",
                     "data-testid": "vlc-cone-menu-btn",
-                    aria_label: "Open VLC Main Menu",
-                    title: "VLC Menu",
+                    aria_label: "Open BlitzPlay Main Menu",
+                    title: "BlitzPlay Menu",
                     onmousedown: move |evt| evt.stop_propagation(),
                     onclick: move |_| {
                         state.cone_menu_open.toggle();
@@ -136,27 +136,49 @@ pub fn TopBar() -> Element {
                     onclick: move |_| state.perf_hud_open.toggle(),
                     Activity { size: "14px" }
                 }
-                label {
-                    class: "vlc-quick-open-btn",
-                    "data-testid": "topbar-quick-open",
-                    title: "Open local video, audio, or subtitle files",
-                    onmousedown: move |evt| evt.stop_propagation(),
-                    input {
-                        class: "vlc-sr-only-input",
-                        r#type: "file",
-                        multiple: true,
-                        accept: "video/*,audio/*,.mkv,.mp4,.webm,.mov,.avi,.mp3,.flac,.wav,.ogg,.srt,.vtt,.ass",
-                        onchange: move |evt| {
-                            let files: Vec<String> = evt
-                                .files()
-                                .into_iter()
-                                .map(|f| f.name())
-                                .collect();
-                            state.ingest_local_files(files);
-                        },
+                {
+                    #[cfg(all(feature = "native", not(feature = "desktop")))]
+                    {
+                        rsx! {
+                            button {
+                                class: "vlc-quick-open-btn",
+                                r#type: "button",
+                                "data-testid": "topbar-quick-open",
+                                title: "Open local video, audio, or subtitle files",
+                                onmousedown: move |evt| evt.stop_propagation(),
+                                onclick: move |_| open_native_media_dialog(state),
+                                FolderOpen { size: "13px" }
+                                span { class: "vlc-open-label", "Open" }
+                            }
+                        }
                     }
-                    FolderOpen { size: "13px" }
-                    span { class: "vlc-open-label", "Open" }
+                    #[cfg(not(all(feature = "native", not(feature = "desktop"))))]
+                    {
+                        rsx! {
+                            label {
+                                class: "vlc-quick-open-btn",
+                                "data-testid": "topbar-quick-open",
+                                title: "Open local video, audio, or subtitle files",
+                                onmousedown: move |evt| evt.stop_propagation(),
+                                input {
+                                    class: "vlc-sr-only-input",
+                                    r#type: "file",
+                                    multiple: true,
+                                    accept: "video/*,audio/*,.mkv,.mp4,.webm,.mov,.avi,.mp3,.flac,.wav,.ogg,.srt,.vtt,.ass",
+                                    onchange: move |evt| {
+                                        let files: Vec<String> = evt
+                                            .files()
+                                            .into_iter()
+                                            .map(|f| f.name())
+                                            .collect();
+                                        state.ingest_local_files(files);
+                                    },
+                                }
+                                FolderOpen { size: "13px" }
+                                span { class: "vlc-open-label", "Open" }
+                            }
+                        }
+                    }
                 }
 
                 // Native caption controls (always visible on Desktop & Blitz Native, even when narrow)
@@ -228,7 +250,7 @@ pub fn TopBar() -> Element {
                             #[cfg(not(any(feature = "desktop", feature = "native")))]
                             {
                                 state.is_playing.set(false);
-                                state.show_osd("VLC", "Playback stopped");
+                                state.show_osd("BlitzPlay", "Playback stopped");
                             }
                         },
                         X { size: "14px" }
@@ -294,4 +316,25 @@ pub fn WindowResizeHandles() -> Element {
             }
         }
     }
+}
+
+/// Opens a non-blocking native file picker on Blitz (`native` feature), avoiding
+/// Blitz's `<input type="file">` main-thread crash on Windows/macOS/Linux.
+#[cfg(all(feature = "native", not(feature = "desktop")))]
+pub fn open_native_media_dialog(mut state: crate::state::PlayerState) {
+    spawn(async move {
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_title("Open Media Files — BlitzPlay")
+            .add_filter(
+                "Media & Subtitles",
+                &[
+                    "mp4", "mkv", "webm", "mov", "avi", "m4v", "mp3", "flac", "wav", "ogg", "opus",
+                    "m4a", "srt", "vtt", "ass", "m3u", "m3u8",
+                ],
+            );
+        if let Some(handles) = dialog.pick_files().await {
+            let names: Vec<String> = handles.into_iter().map(|h| h.file_name()).collect();
+            state.ingest_local_files(names);
+        }
+    });
 }

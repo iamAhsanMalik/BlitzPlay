@@ -78,7 +78,7 @@ jobs:
           mkdir -p dist-web
           cp -r "$PUBLIC_DIR"/. dist-web/
           {
-            echo "### VLC UI Web Bundle Sizes (\`${GITHUB_SHA:0:7}\`)"
+            echo "### BlitzPlay Web Bundle Sizes (\`${GITHUB_SHA:0:7}\`)"
             echo ""
             echo "| Asset | Raw (KB) | Gzip (KB) |"
             echo "|---|---:|---:|"
@@ -94,7 +94,7 @@ jobs:
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: vlc-ui-web-dist
+          name: blitzplay-web-dist
           path: dist-web
           retention-days: 1
 
@@ -115,7 +115,7 @@ jobs:
           node-version: lts/*
       - uses: actions/download-artifact@v4
         with:
-          name: vlc-ui-web-dist
+          name: blitzplay-web-dist
           path: dist-web
       - name: Cache Playwright npm packages
         id: npm-cache

@@ -1,17 +1,18 @@
 [package]
-name = "vlc-ui"
+name = "blitzplay"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.98.1"
 license = "MIT OR Apache-2.0"
-description = "VLC Media Player Redesign built with dioxus-ui across Web, Desktop, and Blitz"
+description = "BlitzPlay — Cross-platform native media player built with Dioxus 0.8, dioxus-ui, and Blitz"
 
 [dependencies]
 dioxus = "=0.8.0-alpha.4"
 dioxus-components = { git = "https://github.com/iamAhsanMalik/dioxus-ui", branch = "main" }
 dioxus-primitives = { git = "https://github.com/iamAhsanMalik/dioxus-ui", branch = "main" }
 dioxus-icons = "=0.2.0-alpha.4"
-tracing = { version = "0.1", features = ["std"] }
+tracing = { version = "0.1", features = ["std", "release_max_level_warn"] }
+rfd = { version = "0.17", optional = true }
 
 [dev-dependencies]
 dioxus-ssr = "=0.8.0-alpha.4"
@@ -20,22 +21,29 @@ dioxus-ssr = "=0.8.0-alpha.4"
 default = []
 web = ["dioxus/web", "dioxus-primitives/web", "dioxus-components/web"]
 desktop = ["dioxus/desktop"]
-native = ["dioxus/native"]
+native = ["dioxus/native", "dep:rfd"]
 
 [profile.release]
-opt-level = 2
-debug = "line-tables-only"
-lto = false
-incremental = true
+opt-level = 3
+debug = false
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+incremental = false
 
 [profile.production]
 inherits = "release"
-opt-level = "z"
+opt-level = 3
 debug = false
-lto = true
+lto = "fat"
 codegen-units = 1
+panic = "abort"
 strip = true
+overflow-checks = false
 incremental = false
+
+[profile.production.package."*"]
+opt-level = 3
 
 [patch.crates-io]
 const-array-vec = { git = "https://github.com/DioxusLabs/dioxus", rev = "d2a18ae3dc7a4cf51ed684e074e38590a46334ee" }
