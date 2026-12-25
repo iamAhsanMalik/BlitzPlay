@@ -1,6 +1,7 @@
 use crate::components::waveform::WaveformScrubber;
-use crate::state::{format_time, use_player_state, MediaKind, PlaybackEngine};
+use crate::state::{format_time, play_item_at, use_player_state, MediaKind, PlaybackEngine};
 use dioxus::prelude::*;
+use dioxus_blitzplay::PlayerContext;
 use dioxus_components::badge::{Badge, BadgeVariant};
 use dioxus_components::tabs::{TabContent, TabList, TabTrigger, Tabs};
 use dioxus_icons::lucide::{Disc3, Music, Play, Shuffle};
@@ -8,6 +9,7 @@ use dioxus_icons::lucide::{Disc3, Music, Play, Shuffle};
 #[component]
 pub fn MusicView() -> Element {
     let mut state = use_player_state();
+    let engine = try_use_context::<PlayerContext>();
     let items = state.library.read().clone();
     let audio_items: Vec<(usize, _)> = items
         .into_iter()
@@ -41,8 +43,14 @@ pub fn MusicView() -> Element {
                         position_secs: if (state.active_index)() == hero_idx { (state.position_secs)() } else { 62.0 },
                         duration_secs: hero.duration_secs,
                         on_seek: move |secs| {
-                            state.active_index.set(hero_idx);
-                            state.seek(secs);
+                            if (state.active_index)() != hero_idx {
+                                play_item_at(state, engine, hero_idx, Some(secs));
+                            } else {
+                                state.seek(secs);
+                                if let Some(eng) = engine {
+                                    eng.seek(secs);
+                                }
+                            }
                         },
                     }
                     div { class: "vlc-card-actions",
@@ -50,8 +58,7 @@ pub fn MusicView() -> Element {
                             class: "vlc-quick-open-btn",
                             r#type: "button",
                             onclick: move |_| {
-                                state.active_index.set(hero_idx);
-                                state.is_playing.set(true);
+                                play_item_at(state, engine, hero_idx, None);
                             },
                             Play { size: "14px" }
                             span { "Play Album" }
@@ -61,9 +68,7 @@ pub fn MusicView() -> Element {
                             r#type: "button",
                             onclick: move |_| {
                                 if let Some((last_idx, _)) = audio_items.last() {
-                                    state.active_index.set(*last_idx);
-                                    state.position_secs.set(0.0);
-                                    state.is_playing.set(true);
+                                    play_item_at(state, engine, *last_idx, None);
                                 }
                             },
                             Shuffle { size: "13px" }
@@ -90,9 +95,7 @@ pub fn MusicView() -> Element {
                                 r#type: "button",
                                 class: if (state.active_index)() == idx { "vlc-track-row vlc-queue-item-active" } else { "vlc-track-row" },
                                 onclick: move |_| {
-                                    state.active_index.set(idx);
-                                    state.position_secs.set(0.0);
-                                    state.is_playing.set(true);
+                                    play_item_at(state, engine, idx, None);
                                 },
                                 div { style: "display: flex; align-items: center; gap: 10px;",
                                     Music { size: "15px" }
@@ -115,8 +118,7 @@ pub fn MusicView() -> Element {
                                 r#type: "button",
                                 class: "vlc-album-card",
                                 onclick: move |_| {
-                                    state.active_index.set(idx);
-                                    state.is_playing.set(true);
+                                    play_item_at(state, engine, idx, None);
                                 },
                                 div { class: "vlc-album-art", Disc3 { size: "32px" } }
                                 span { class: "vlc-media-title", "{item.title}" }

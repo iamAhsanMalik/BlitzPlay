@@ -2,6 +2,7 @@ use crate::components::icons::VlcConeSvg;
 use crate::state::use_player_state;
 use crate::theme::ThemeMode;
 use dioxus::prelude::*;
+use dioxus_blitzplay::PlayerContext;
 use dioxus_components::kbd::{Kbd, KbdGroup};
 use dioxus_icons::lucide::{
     Activity, FolderOpen, Languages, Minus, Monitor, Moon, PanelLeft, Search, Square, Sun, X,
@@ -10,6 +11,7 @@ use dioxus_icons::lucide::{
 #[component]
 pub fn TopBar() -> Element {
     let mut state = use_player_state();
+    let engine = try_use_context::<PlayerContext>();
     let current = state.current_item();
     let theme_mode = (state.theme_mode)();
     let dir = (state.layout_dir)();
@@ -146,7 +148,7 @@ pub fn TopBar() -> Element {
                                 "data-testid": "topbar-quick-open",
                                 title: "Open local video, audio, or subtitle files",
                                 onmousedown: move |evt| evt.stop_propagation(),
-                                onclick: move |_| open_native_media_dialog(state),
+                                onclick: move |_| open_native_media_dialog(state, engine),
                                 FolderOpen { size: "13px" }
                                 span { class: "vlc-open-label", "Open" }
                             }
@@ -166,12 +168,12 @@ pub fn TopBar() -> Element {
                                     multiple: true,
                                     accept: "video/*,audio/*,.mkv,.mp4,.webm,.mov,.avi,.mp3,.flac,.wav,.ogg,.srt,.vtt,.ass",
                                     onchange: move |evt| {
-                                        let files: Vec<String> = evt
+                                        let paths: Vec<std::path::PathBuf> = evt
                                             .files()
                                             .into_iter()
-                                            .map(|f| f.name())
+                                            .map(|f| f.path())
                                             .collect();
-                                        state.ingest_local_files(files);
+                                        crate::state::open_and_play_paths(state, engine, paths);
                                     },
                                 }
                                 FolderOpen { size: "13px" }
@@ -321,20 +323,26 @@ pub fn WindowResizeHandles() -> Element {
 /// Opens a non-blocking native file picker on Blitz (`native` feature), avoiding
 /// Blitz's `<input type="file">` main-thread crash on Windows/macOS/Linux.
 #[cfg(all(feature = "native", not(feature = "desktop")))]
-pub fn open_native_media_dialog(mut state: crate::state::PlayerState) {
+pub fn open_native_media_dialog(
+    state: crate::state::PlayerState,
+    engine: Option<dioxus_blitzplay::PlayerContext>,
+) {
     spawn(async move {
         let dialog = rfd::AsyncFileDialog::new()
             .set_title("Open Media Files — BlitzPlay")
             .add_filter(
                 "Media & Subtitles",
                 &[
-                    "mp4", "mkv", "webm", "mov", "avi", "m4v", "mp3", "flac", "wav", "ogg", "opus",
-                    "m4a", "srt", "vtt", "ass", "m3u", "m3u8",
+                    "mp4", "mkv", "webm", "mov", "avi", "m4v", "ts", "mp3", "flac", "wav", "ogg",
+                    "opus", "m4a", "aac", "wma", "srt", "vtt", "ass", "ssa", "m3u", "m3u8",
                 ],
             );
         if let Some(handles) = dialog.pick_files().await {
-            let names: Vec<String> = handles.into_iter().map(|h| h.file_name()).collect();
-            state.ingest_local_files(names);
+            let paths: Vec<std::path::PathBuf> = handles
+                .into_iter()
+                .map(|h| h.path().to_path_buf())
+                .collect();
+            crate::state::open_and_play_paths(state, engine, paths);
         }
     });
 }

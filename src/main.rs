@@ -20,10 +20,9 @@ use crate::state::{format_time, NavSection, PlaybackEngine, PlayerState, StageMo
 use crate::state::{DownloadStatus, RepeatMode};
 use dioxus::html::HasFileData;
 use dioxus::prelude::*;
-use dioxus_blitzplay::core::MediaSource;
+use dioxus_blitzplay::core::PlaybackStatus;
 use dioxus_blitzplay::{use_player, Player};
 use dioxus_icons::lucide::{Upload, X};
-use std::path::PathBuf;
 
 mod components;
 mod effects;
@@ -77,11 +76,52 @@ fn AppShell() -> Element {
     let mut state = use_context_provider(PlayerState::new);
     let engine = use_player();
 
-    // Sync real engine telemetry on native mpv builds into UI state
+    // Sync real engine telemetry (position, duration, status) on native mpv builds into UI state
     use_effect(move || {
         let eng_state = (engine.state)();
-        if eng_state.position_secs > 0.0 {
-            state.position_secs.set(eng_state.position_secs);
+        if eng_state.source.is_some() {
+            if eng_state.position_secs.is_finite() && eng_state.position_secs >= 0.0 {
+                state.position_secs.set(eng_state.position_secs);
+            }
+            if eng_state.duration_secs.is_finite() && eng_state.duration_secs > 0.5 {
+                let dur_u32 = eng_state.duration_secs.round() as u32;
+                let idx = (state.active_index)();
+                let needs_update = state
+                    .library
+                    .read()
+                    .get(idx)
+                    .is_some_and(|m| m.duration_secs != dur_u32);
+                if needs_update {
+                    if let Some(item) = state.library.write().get_mut(idx) {
+                        item.duration_secs = dur_u32;
+                    }
+                }
+            }
+            match eng_state.status {
+                PlaybackStatus::Playing => {
+                    if !(state.is_playing)() {
+                        state.is_playing.set(true);
+                    }
+                }
+                PlaybackStatus::Paused | PlaybackStatus::Idle => {
+                    if (state.is_playing)() {
+                        state.is_playing.set(false);
+                    }
+                }
+                PlaybackStatus::Ended | PlaybackStatus::Error => {
+                    if (state.is_playing)() {
+                        state.is_playing.set(false);
+                    }
+                }
+                PlaybackStatus::Loading | PlaybackStatus::Buffering => {}
+            }
+        }
+    });
+
+    // Surface any libmpv / engine error directly in the OSD so playback issues are never silent
+    use_effect(move || {
+        if let Some(err) = (engine.last_error)() {
+            state.show_osd("Engine Error", err);
         }
     });
 
@@ -184,18 +224,9 @@ fn AppShell() -> Element {
             ondrop: move |evt| {
                 evt.prevent_default();
                 state.drag_active.set(false);
-                let files: Vec<String> = evt.files().into_iter().map(|f| f.name()).collect();
-                if let Some(first_media) = files.iter().find(|f| {
-                    let lower = f.to_ascii_lowercase();
-                    !(lower.ends_with(".srt")
-                        || lower.ends_with(".vtt")
-                        || lower.ends_with(".ass")
-                        || lower.ends_with(".ssa"))
-                }) {
-                    engine.load(MediaSource::LocalFile(PathBuf::from(first_media)));
-                    engine.play();
-                }
-                state.ingest_local_files(files);
+                let paths: Vec<std::path::PathBuf> =
+                    evt.files().into_iter().map(|f| f.path()).collect();
+                crate::state::open_and_play_paths(state, Some(engine), paths);
             },
             oncontextmenu: move |evt| {
                 evt.prevent_default();
@@ -273,8 +304,7 @@ fn AppShell() -> Element {
                     match key {
                         Key::Character(ref c) if c == " " => {
                             evt.prevent_default();
-                            state.toggle_play();
-                            engine.toggle_play();
+                            crate::state::toggle_play_current(state, Some(engine));
                             state.show_osd("Space", if (state.is_playing)() { "Play" } else { "Pause" });
                         }
                         Key::Character(ref c) if c.eq_ignore_ascii_case("f") => {
@@ -287,13 +317,11 @@ fn AppShell() -> Element {
                             state.show_osd("F", if next == StageMode::Fullscreen { "Fullscreen" } else { "Windowed" });
                         }
                         Key::Character(ref c) if c.eq_ignore_ascii_case("m") => {
-                            if (state.volume_pct)() > 0.0 {
-                                state.set_volume(0.0);
-                                engine.set_volume(0.0);
+                            if (state.volume_pct)() > 0.1 {
+                                crate::state::set_volume_with_engine(state, Some(engine), 0.0);
                                 state.show_osd("M", "Muted");
                             } else {
-                                state.set_volume(100.0);
-                                engine.set_volume(100.0);
+                                crate::state::set_volume_with_engine(state, Some(engine), 100.0);
                                 state.show_osd("M", "Volume 100%");
                             }
                         }
@@ -341,21 +369,40 @@ fn AppShell() -> Element {
                             state.show_osd("E", "Next Frame");
                         }
                         Key::Character(ref c) if c.eq_ignore_ascii_case("n") => {
-                            let len = state.library.read().len().max(1);
-                            let next = ((state.active_index)() + 1) % len;
-                            state.active_index.set(next);
-                            state.position_secs.set(0.0);
-                            engine.play_next();
+                            crate::state::play_next_item(state, Some(engine));
                             state.show_osd("N", "Next Track");
                         }
                         Key::Character(ref c) if c.eq_ignore_ascii_case("p") => {
-                            let len = state.library.read().len().max(1);
-                            let cur = (state.active_index)();
-                            let prev = if cur == 0 { len - 1 } else { cur - 1 };
-                            state.active_index.set(prev);
-                            state.position_secs.set(0.0);
-                            engine.play_prev();
+                            crate::state::play_prev_item(state, Some(engine));
                             state.show_osd("P", "Previous Track");
+                        }
+                        Key::Named(NamedKey::ArrowRight) => {
+                            evt.prevent_default();
+                            let dur = f64::from(state.current_item().duration_secs.max(1));
+                            let target = ((state.position_secs)() + 5.0).min(dur);
+                            state.seek(target);
+                            engine.seek(target);
+                            state.show_osd("→", "+5s");
+                        }
+                        Key::Named(NamedKey::ArrowLeft) => {
+                            evt.prevent_default();
+                            let target = ((state.position_secs)() - 5.0).max(0.0);
+                            state.seek(target);
+                            engine.seek(target);
+                            state.show_osd("←", "-5s");
+                        }
+                        Key::Named(NamedKey::ArrowUp) => {
+                            evt.prevent_default();
+                            let max_v = f64::from(state.settings.read().max_volume_pct.max(100));
+                            let next = ((state.volume_pct)() + 5.0).min(max_v);
+                            crate::state::set_volume_with_engine(state, Some(engine), next);
+                            state.show_osd("↑", format!("Vol {next:.0}%"));
+                        }
+                        Key::Named(NamedKey::ArrowDown) => {
+                            evt.prevent_default();
+                            let next = ((state.volume_pct)() - 5.0).max(0.0);
+                            crate::state::set_volume_with_engine(state, Some(engine), next);
+                            state.show_osd("↓", format!("Vol {next:.0}%"));
                         }
                         _ => {}
                     }

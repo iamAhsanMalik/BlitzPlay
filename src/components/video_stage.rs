@@ -1,6 +1,6 @@
 use crate::state::{
-    format_time, use_player_state, AspectMode, DownloadJob, DownloadStatus, PlaybackEngine,
-    StageMode,
+    format_time, toggle_play_current, use_player_state, AspectMode, DownloadJob, DownloadStatus,
+    MediaKind, PlaybackEngine, StageMode,
 };
 use dioxus::prelude::*;
 use dioxus_blitzplay::core::{AbLoop, AspectMode as EngineAspectMode};
@@ -46,6 +46,8 @@ pub fn VideoStage() -> Element {
     );
     let mut osd_visible = use_signal(|| true);
     let mut hover_secs = use_signal(|| None::<u32>);
+    let has_active_engine_media = engine.is_some_and(|eng| (eng.state)().source.is_some());
+    let show_video_backdrop = !(has_active_engine_media && current.kind == MediaKind::Video);
 
     let stage_class = match mode {
         StageMode::Fullscreen => "vlc-video-stage vlc-video-stage-fullscreen",
@@ -81,10 +83,7 @@ pub fn VideoStage() -> Element {
                 style: "{vfx_style}",
                 onclick: move |_| {
                     if state.settings.read().click_video_to_pause {
-                        state.toggle_play();
-                        if let Some(eng) = engine {
-                            eng.toggle_play();
-                        }
+                        toggle_play_current(state, engine);
                         state.show_osd("Click", if (state.is_playing)() { "Play" } else { "Pause" });
                     }
                 },
@@ -100,9 +99,11 @@ pub fn VideoStage() -> Element {
                 if engine.is_some() {
                     Player::VideoSurface { class: "vlc-engine-surface" }
                 }
-                div { class: "vlc-video-backdrop-art",
-                    span { class: "vlc-video-title-watermark", "{current.title}" }
-                    span { class: "vlc-media-sub", "{current.resolution} · {current.codec} · Aspect {aspect.label()}" }
+                if show_video_backdrop {
+                    div { class: "vlc-video-backdrop-art",
+                        span { class: "vlc-video-title-watermark", "{current.title}" }
+                        span { class: "vlc-media-sub", "{current.resolution} · {current.codec} · Aspect {aspect.label()}" }
+                    }
                 }
             }
 
@@ -214,7 +215,7 @@ pub fn VideoStage() -> Element {
                     }
                 }
 
-                if active_sub != "off" {
+                if active_sub != "off" && !has_active_engine_media {
                     div {
                         class: "vlc-stage-caption",
                         "data-testid": "stage-subtitle-overlay",
@@ -270,10 +271,7 @@ pub fn VideoStage() -> Element {
                                 aria_label: if playing { "Pause video" } else { "Play video" },
                                 onclick: move |evt| {
                                     evt.stop_propagation();
-                                    state.toggle_play();
-                                    if let Some(eng) = engine {
-                                        eng.toggle_play();
-                                    }
+                                    toggle_play_current(state, engine);
                                 },
                                 if playing { Pause { size: "15px" } } else { Play { size: "15px" } }
                             }

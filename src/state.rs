@@ -98,6 +98,25 @@ pub struct MediaItem {
     pub watched: bool,
     pub kind: MediaKind,
     pub resolution: String,
+    /// Optional local filesystem path or remote stream URI playable by `libmpv`.
+    pub source_uri: Option<String>,
+}
+
+impl MediaItem {
+    /// Converts `source_uri` into a `dioxus_blitzplay::core::MediaSource` if present.
+    pub fn to_media_source(&self) -> Option<dioxus_blitzplay::core::MediaSource> {
+        let uri = self.source_uri.as_deref()?.trim();
+        if uri.is_empty() {
+            return None;
+        }
+        if uri.contains("://") {
+            Some(dioxus_blitzplay::core::MediaSource::Url(uri.to_string()))
+        } else {
+            Some(dioxus_blitzplay::core::MediaSource::LocalFile(
+                std::path::PathBuf::from(uri),
+            ))
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -106,29 +125,37 @@ pub enum LocalFileAction {
     Subtitle(String),
 }
 
-pub fn classify_local_file(filename: &str) -> LocalFileAction {
-    let trimmed = filename.trim();
-    let lower = trimmed.to_ascii_lowercase();
+fn basename_from_path(raw: &str) -> &str {
+    raw.rsplit(['/', '\\'])
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(raw)
+}
+
+pub fn classify_local_file(path_or_name: &str) -> LocalFileAction {
+    let trimmed = path_or_name.trim();
+    let display_name = basename_from_path(trimmed);
+    let lower = display_name.to_ascii_lowercase();
     if lower.ends_with(".srt")
         || lower.ends_with(".vtt")
         || lower.ends_with(".ass")
         || lower.ends_with(".ssa")
     {
-        return LocalFileAction::Subtitle(trimmed.to_string());
+        return LocalFileAction::Subtitle(display_name.to_string());
     }
-    let ext = trimmed
+    let ext = display_name
         .rsplit('.')
         .next()
         .unwrap_or("MEDIA")
         .to_ascii_uppercase();
-    let stem = trimmed
+    let stem = display_name
         .rsplit_once('.')
         .map(|(s, _)| s)
-        .unwrap_or(trimmed)
+        .unwrap_or(display_name)
         .replace(['_', '-'], " ");
     let is_audio = matches!(
         lower.rsplit('.').next().unwrap_or(""),
-        "mp3" | "flac" | "wav" | "ogg" | "aac" | "m4a" | "opus" | "alac"
+        "mp3" | "flac" | "wav" | "ogg" | "aac" | "m4a" | "opus" | "alac" | "wma"
     );
     let kind = if is_audio {
         MediaKind::Audio
@@ -144,11 +171,11 @@ pub fn classify_local_file(filename: &str) -> LocalFileAction {
     LocalFileAction::Media(MediaItem {
         id: format!("local-{slug}"),
         title: if stem.is_empty() {
-            trimmed.to_string()
+            display_name.to_string()
         } else {
             stem
         },
-        subtitle: format!("Local file · {trimmed}"),
+        subtitle: format!("Local file · {display_name}"),
         artist_or_studio: "Local Device".to_string(),
         codec: if is_audio {
             format!("{ext} · Stereo")
@@ -164,6 +191,7 @@ pub fn classify_local_file(filename: &str) -> LocalFileAction {
         } else {
             format!("{ext} Local")
         },
+        source_uri: Some(trimmed.to_string()),
     })
 }
 
@@ -844,26 +872,51 @@ impl PlayerState {
         self.active_section.set(section);
     }
 
-    pub fn ingest_local_files(&mut self, file_names: Vec<String>) -> usize {
-        let mut added_media = 0usize;
+    pub fn ingest_local_paths(&mut self, paths: Vec<std::path::PathBuf>) -> LocalIngestResult {
+        let mut media_items: Vec<(MediaItem, std::path::PathBuf)> = Vec::new();
+        let mut subtitle_paths: Vec<std::path::PathBuf> = Vec::new();
         let mut loaded_sub: Option<String> = None;
-        for name in file_names.into_iter().filter(|n| !n.trim().is_empty()) {
-            match classify_local_file(&name) {
+
+        for path in paths {
+            let raw = path.to_string_lossy().to_string();
+            if raw.trim().is_empty() {
+                continue;
+            }
+            match classify_local_file(&raw) {
                 LocalFileAction::Subtitle(sub) => {
                     self.subtitle_track.set(sub.clone());
                     loaded_sub = Some(sub);
+                    subtitle_paths.push(path);
                 }
                 LocalFileAction::Media(item) => {
-                    self.library.write().insert(0, item);
-                    added_media += 1;
+                    media_items.push((item, path));
                 }
             }
         }
+
+        let added_media = media_items.len();
+        let first_media_path = media_items.first().map(|(_, p)| p.clone());
+        let first_is_video = media_items
+            .first()
+            .is_some_and(|(m, _)| m.kind == MediaKind::Video);
+
         if added_media > 0 {
+            // Insert in reverse so the first selected file lands at index 0.
+            let mut lib = self.library.write();
+            for (item, _) in media_items.into_iter().rev() {
+                lib.insert(0, item);
+            }
+            drop(lib);
+
             self.active_index.set(0);
             self.position_secs.set(0.0);
             self.is_playing.set(true);
-            self.stage_visible.set(true);
+            if first_is_video {
+                self.stage_visible.set(true);
+                if (self.stage_mode)() == StageMode::Library {
+                    self.stage_mode.set(StageMode::Embedded);
+                }
+            }
             let title = self.current_item().title;
             let msg = if added_media == 1 {
                 format!("Playing {title}")
@@ -874,7 +927,12 @@ impl PlayerState {
         } else if let Some(sub) = loaded_sub {
             self.show_osd("Subtitles", format!("Loaded {sub}"));
         }
-        added_media
+
+        LocalIngestResult {
+            added_media,
+            first_media_path,
+            subtitle_paths,
+        }
     }
 
     pub fn can_go_back(&self) -> bool {
@@ -936,6 +994,180 @@ impl PlaybackEngine for PlayerState {
     fn set_volume(&mut self, volume_pct: f64) {
         self.volume_pct.set(volume_pct.clamp(0.0, 200.0));
     }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct LocalIngestResult {
+    pub added_media: usize,
+    pub first_media_path: Option<std::path::PathBuf>,
+    pub subtitle_paths: Vec<std::path::PathBuf>,
+}
+
+/// Loads and starts playing the library item at `idx` in both UI state and `PlayerContext` (`libmpv`).
+pub fn play_item_at(
+    mut state: PlayerState,
+    engine: Option<dioxus_blitzplay::PlayerContext>,
+    idx: usize,
+    seek_secs: Option<f64>,
+) {
+    let item = {
+        let lib = state.library.read();
+        if lib.is_empty() {
+            return;
+        }
+        lib[idx.min(lib.len() - 1)].clone()
+    };
+
+    let start_pos = seek_secs.unwrap_or(0.0).max(0.0);
+    state.active_index.set(idx);
+    state.position_secs.set(start_pos);
+    state.is_playing.set(true);
+    if item.kind == MediaKind::Video {
+        state.stage_visible.set(true);
+        if (state.stage_mode)() == StageMode::Library {
+            state.stage_mode.set(StageMode::Embedded);
+        }
+    }
+
+    if let Some(eng) = engine {
+        if let Some(src) = item.to_media_source() {
+            let vol = (state.volume_pct)();
+            let speed = (state.playback_speed)();
+            eng.load(src);
+            eng.set_volume(vol);
+            if (eng.state)().muted != (vol <= 0.1) {
+                eng.toggle_mute();
+            }
+            eng.set_speed(speed);
+            eng.play();
+            if start_pos > 0.5 {
+                eng.seek(start_pos);
+            }
+        } else if !cfg!(target_arch = "wasm32") {
+            state.is_playing.set(false);
+            state.show_osd(
+                "Demo Item",
+                "Click Open (Ctrl+O) or drop a local video/music file to play",
+            );
+        } else {
+            eng.play();
+            if start_pos > 0.5 {
+                eng.seek(start_pos);
+            }
+        }
+    }
+}
+
+/// Toggles playback on the currently active library item, automatically loading its `MediaSource`
+/// into `libmpv` if the engine hasn't loaded it yet.
+pub fn toggle_play_current(
+    mut state: PlayerState,
+    engine: Option<dioxus_blitzplay::PlayerContext>,
+) {
+    let currently_playing = (state.is_playing)();
+    if let Some(eng) = engine {
+        if currently_playing {
+            eng.pause();
+            state.is_playing.set(false);
+            return;
+        }
+        let item = state.current_item();
+        let eng_uri = (eng.state)().source.as_ref().map(|s| s.as_uri());
+        if let Some(src) = item.to_media_source() {
+            let needs_load = eng_uri.as_deref() != Some(src.as_uri().as_str());
+            if needs_load {
+                let vol = (state.volume_pct)();
+                let speed = (state.playback_speed)();
+                eng.load(src);
+                eng.set_volume(vol);
+                if (eng.state)().muted != (vol <= 0.1) {
+                    eng.toggle_mute();
+                }
+                eng.set_speed(speed);
+            }
+            eng.play();
+            state.is_playing.set(true);
+        } else if eng_uri.is_some() {
+            // A network stream or live TV channel is already loaded in the engine.
+            eng.play();
+            state.is_playing.set(true);
+        } else if !cfg!(target_arch = "wasm32") {
+            state.is_playing.set(false);
+            state.show_osd(
+                "No Media",
+                "Click Open (Ctrl+O) or drop a local video/music file to play",
+            );
+        } else {
+            eng.toggle_play();
+            state.toggle_play();
+        }
+    } else {
+        state.toggle_play();
+    }
+}
+
+/// Advances to the next item in the library and loads/plays it in `PlayerContext`.
+pub fn play_next_item(state: PlayerState, engine: Option<dioxus_blitzplay::PlayerContext>) {
+    let total = state.library.read().len();
+    if total == 0 {
+        return;
+    }
+    let next = ((state.active_index)() + 1) % total;
+    play_item_at(state, engine, next, None);
+}
+
+/// Moves to the previous item in the library and loads/plays it in `PlayerContext`.
+pub fn play_prev_item(state: PlayerState, engine: Option<dioxus_blitzplay::PlayerContext>) {
+    let total = state.library.read().len();
+    if total == 0 {
+        return;
+    }
+    let cur = (state.active_index)();
+    let prev = if cur == 0 { total - 1 } else { cur - 1 };
+    play_item_at(state, engine, prev, None);
+}
+
+/// Updates volume in both UI state and `PlayerContext` (syncing mute state when volume hits 0).
+pub fn set_volume_with_engine(
+    mut state: PlayerState,
+    engine: Option<dioxus_blitzplay::PlayerContext>,
+    volume_pct: f64,
+) {
+    let clamped = volume_pct.clamp(0.0, 200.0);
+    state.set_volume(clamped);
+    if let Some(eng) = engine {
+        eng.set_volume(clamped);
+        if (eng.state)().muted != (clamped <= 0.1) {
+            eng.toggle_mute();
+        }
+    }
+}
+
+/// Ingests local filesystem paths into the library and immediately loads/plays the first media file
+/// (plus any external subtitle files) in `PlayerContext`.
+pub fn open_and_play_paths(
+    mut state: PlayerState,
+    engine: Option<dioxus_blitzplay::PlayerContext>,
+    paths: Vec<std::path::PathBuf>,
+) -> usize {
+    let res = state.ingest_local_paths(paths);
+    if let Some(eng) = engine {
+        if let Some(first_media) = res.first_media_path {
+            let vol = (state.volume_pct)();
+            let speed = (state.playback_speed)();
+            eng.load(dioxus_blitzplay::core::MediaSource::LocalFile(first_media));
+            eng.set_volume(vol);
+            if (eng.state)().muted != (vol <= 0.1) {
+                eng.toggle_mute();
+            }
+            eng.set_speed(speed);
+            eng.play();
+        }
+        for sub_path in res.subtitle_paths {
+            eng.add_subtitle_file(&sub_path);
+        }
+    }
+    res.added_media
 }
 
 pub fn use_player_state() -> PlayerState {
@@ -1006,6 +1238,7 @@ fn sample_library() -> Vec<MediaItem> {
             watched: false,
             kind: MediaKind::Video,
             resolution: "4K HDR".to_string(),
+            source_uri: None,
         },
         MediaItem {
             id: "big-buck-bunny".to_string(),
@@ -1018,6 +1251,7 @@ fn sample_library() -> Vec<MediaItem> {
             watched: false,
             kind: MediaKind::Video,
             resolution: "1080p60".to_string(),
+            source_uri: None,
         },
         MediaItem {
             id: "tears-of-steel".to_string(),
@@ -1030,6 +1264,7 @@ fn sample_library() -> Vec<MediaItem> {
             watched: true,
             kind: MediaKind::Video,
             resolution: "4K".to_string(),
+            source_uri: None,
         },
         MediaItem {
             id: "cosmos-laundromat".to_string(),
@@ -1044,6 +1279,7 @@ fn sample_library() -> Vec<MediaItem> {
             watched: false,
             kind: MediaKind::Video,
             resolution: "4K DV".to_string(),
+            source_uri: None,
         },
         MediaItem {
             id: "spring-open-movie".to_string(),
@@ -1056,6 +1292,7 @@ fn sample_library() -> Vec<MediaItem> {
             watched: false,
             kind: MediaKind::Video,
             resolution: "4K60".to_string(),
+            source_uri: None,
         },
         MediaItem {
             id: "midnight-synth".to_string(),
@@ -1068,6 +1305,7 @@ fn sample_library() -> Vec<MediaItem> {
             watched: false,
             kind: MediaKind::Audio,
             resolution: "24-bit FLAC".to_string(),
+            source_uri: None,
         },
         MediaItem {
             id: "lofi-rain".to_string(),
@@ -1080,6 +1318,7 @@ fn sample_library() -> Vec<MediaItem> {
             watched: false,
             kind: MediaKind::Audio,
             resolution: "96kHz FLAC".to_string(),
+            source_uri: None,
         },
         MediaItem {
             id: "acoustic-dawn".to_string(),
@@ -1092,6 +1331,7 @@ fn sample_library() -> Vec<MediaItem> {
             watched: false,
             kind: MediaKind::Audio,
             resolution: "Opus Hi-Fi".to_string(),
+            source_uri: None,
         },
         MediaItem {
             id: "tokyo-tape".to_string(),
@@ -1104,6 +1344,7 @@ fn sample_library() -> Vec<MediaItem> {
             watched: false,
             kind: MediaKind::Audio,
             resolution: "24-bit FLAC".to_string(),
+            source_uri: None,
         },
         MediaItem {
             id: "analog-horizon".to_string(),
@@ -1116,6 +1357,65 @@ fn sample_library() -> Vec<MediaItem> {
             watched: false,
             kind: MediaKind::Audio,
             resolution: "96kHz FLAC".to_string(),
+            source_uri: None,
         },
     ]
+}
+
+#[cfg(test)]
+mod playback_source_tests {
+    use super::*;
+    use dioxus_blitzplay::core::MediaSource;
+
+    #[test]
+    fn classify_windows_video_path_preserves_full_source_uri_and_clean_title() {
+        let raw = r"C:\Users\AhsanMalik\Videos\1080P_4000K_453619511.mp4";
+        match classify_local_file(raw) {
+            LocalFileAction::Media(item) => {
+                assert_eq!(item.title, "1080P 4000K 453619511");
+                assert_eq!(item.kind, MediaKind::Video);
+                assert_eq!(item.source_uri.as_deref(), Some(raw));
+                assert_eq!(
+                    item.to_media_source(),
+                    Some(MediaSource::LocalFile(std::path::PathBuf::from(raw)))
+                );
+            }
+            _ => panic!("expected video media item"),
+        }
+    }
+
+    #[test]
+    fn classify_posix_audio_path_marks_audio_and_resolves_media_source() {
+        let raw = "/home/ahsan/Music/midnight-analog.flac";
+        match classify_local_file(raw) {
+            LocalFileAction::Media(item) => {
+                assert_eq!(item.title, "midnight analog");
+                assert_eq!(item.kind, MediaKind::Audio);
+                assert_eq!(item.source_uri.as_deref(), Some(raw));
+                assert!(matches!(
+                    item.to_media_source(),
+                    Some(MediaSource::LocalFile(_))
+                ));
+            }
+            _ => panic!("expected audio media item"),
+        }
+    }
+
+    #[test]
+    fn classify_subtitle_extracts_basename() {
+        let raw = r"D:\Subtitles\sintel_en.srt";
+        assert_eq!(
+            classify_local_file(raw),
+            LocalFileAction::Subtitle("sintel_en.srt".to_string())
+        );
+    }
+
+    #[test]
+    fn sample_catalog_items_have_no_fake_local_path() {
+        let items = sample_library();
+        assert!(!items.is_empty());
+        assert!(items
+            .iter()
+            .all(|m| m.source_uri.is_none() && m.to_media_source().is_none()));
+    }
 }
