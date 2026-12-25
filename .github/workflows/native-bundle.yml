@@ -2,6 +2,14 @@ name: Native Bundle (Blitz)
 
 on:
   workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - Dioxus.toml
+      - Cargo.toml
+      - Cargo.lock
+      - assets/icon.png
+      - .github/workflows/native-bundle.yml
   push:
     tags:
       - "v*"
@@ -10,11 +18,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   bundle:
+    if: github.event.pull_request.draft != true
     permissions:
       contents: read
     timeout-minutes: 45
