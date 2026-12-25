@@ -1,18 +1,40 @@
-use crate::state::{use_player_state, NavSection};
+use crate::state::{
+    format_time, use_player_state, DownloadStatus, MediaKind, NavSection, PlaybackEngine,
+};
 use dioxus::prelude::*;
+use dioxus_blitzplay::PlayerContext;
 use dioxus_icons::lucide::{
-    Bookmark, Clock, Download, Film, Folder, House, Languages, LayoutGrid, ListMusic, Moon, Music,
-    Radio, Settings, Sparkles, Sun, Wrench, X,
+    Bookmark, Clock, Disc3, Download, Film, Folder, House, Languages, LayoutGrid, ListMusic,
+    ListVideo, Moon, Music, Pause, Play, Radio, Settings, SkipForward, Sparkles, Sun, Wrench, X,
 };
 
 #[component]
 pub fn MobileNavAndSheets() -> Element {
     let mut state = use_player_state();
+    let engine = try_use_context::<PlayerContext>();
     let active = (state.active_section)();
     let more_open = (state.mobile_more_open)();
     let pinned = state.pinned_folders.read().clone();
     let theme_mode = (state.theme_mode)();
     let dir = (state.layout_dir)();
+
+    let current = state.current_item();
+    let playing = (state.is_playing)();
+    let pos = (state.position_secs)();
+    let dur = f64::from(current.duration_secs.max(1));
+    let pct = (pos / dur * 100.0).clamp(0.0, 100.0);
+    let total_items = state.library.read().len().max(1);
+    let active_downloads = state
+        .downloads
+        .read()
+        .iter()
+        .filter(|d| {
+            matches!(
+                d.status,
+                DownloadStatus::Downloading | DownloadStatus::Queued
+            )
+        })
+        .count();
 
     let is_more_section = matches!(
         active,
@@ -48,6 +70,22 @@ pub fn MobileNavAndSheets() -> Element {
                     }
 
                     div { class: "vlc-mobile-sheet-grid",
+                        button {
+                            class: if active == NavSection::Downloads { "vlc-mobile-sheet-tile vlc-mobile-sheet-tile-active" } else { "vlc-mobile-sheet-tile" },
+                            r#type: "button",
+                            onclick: move |_| {
+                                state.navigate_to(NavSection::Downloads);
+                                state.mobile_more_open.set(false);
+                            },
+                            Download { size: "18px" }
+                            span {
+                                if active_downloads > 0 {
+                                    "Downloads ({active_downloads})"
+                                } else {
+                                    "Downloads"
+                                }
+                            }
+                        }
                         button {
                             class: if active == NavSection::Playlists { "vlc-mobile-sheet-tile vlc-mobile-sheet-tile-active" } else { "vlc-mobile-sheet-tile" },
                             r#type: "button",
@@ -87,16 +125,6 @@ pub fn MobileNavAndSheets() -> Element {
                             },
                             Clock { size: "18px" }
                             span { "Recent" }
-                        }
-                        button {
-                            class: if active == NavSection::Downloads { "vlc-mobile-sheet-tile vlc-mobile-sheet-tile-active" } else { "vlc-mobile-sheet-tile" },
-                            r#type: "button",
-                            onclick: move |_| {
-                                state.navigate_to(NavSection::Downloads);
-                                state.mobile_more_open.set(false);
-                            },
-                            Download { size: "18px" }
-                            span { "Downloads" }
                         }
                     }
 
@@ -191,6 +219,78 @@ pub fn MobileNavAndSheets() -> Element {
             }
         }
 
+        // Mobile App-Like Mini-Player Bar (docked above bottom tab bar on <= 768px)
+        div {
+            class: "vlc-mobile-miniplayer",
+            "data-testid": "mobile-miniplayer",
+            div { class: "vlc-mobile-mini-progress",
+                div {
+                    class: "vlc-mobile-mini-progress-fill",
+                    style: "width: {pct:.1}%;",
+                }
+            }
+            div { class: "vlc-mobile-mini-row",
+                button {
+                    class: "vlc-mobile-mini-info",
+                    r#type: "button",
+                    onclick: move |_| {
+                        state.stage_visible.set(true);
+                        if (state.active_section)() == NavSection::Settings {
+                            state.navigate_to(NavSection::Home);
+                        }
+                    },
+                    span { class: "vlc-mobile-mini-art",
+                        if current.kind == MediaKind::Video {
+                            Film { size: "15px" }
+                        } else {
+                            Disc3 { size: "15px" }
+                        }
+                    }
+                    div { class: "vlc-mobile-mini-meta",
+                        span { class: "vlc-mobile-mini-title", "{current.title}" }
+                        span { class: "vlc-mobile-mini-sub vlc-mono",
+                            "{format_time(pos as u32)} / {format_time(current.duration_secs)} · {current.resolution}"
+                        }
+                    }
+                }
+                div { class: "vlc-mobile-mini-controls",
+                    button {
+                        class: "vlc-mobile-mini-play",
+                        r#type: "button",
+                        aria_label: if playing { "Pause" } else { "Play" },
+                        onclick: move |_| {
+                            state.toggle_play();
+                            if let Some(eng) = engine {
+                                eng.toggle_play();
+                            }
+                        },
+                        if playing { Pause { size: "16px" } } else { Play { size: "16px" } }
+                    }
+                    button {
+                        class: "vlc-icon-btn vlc-mobile-mini-btn",
+                        r#type: "button",
+                        aria_label: "Next track",
+                        onclick: move |_| {
+                            let next = ((state.active_index)() + 1) % total_items;
+                            state.active_index.set(next);
+                            state.position_secs.set(0.0);
+                            if let Some(eng) = engine {
+                                eng.play_next();
+                            }
+                        },
+                        SkipForward { size: "16px" }
+                    }
+                    button {
+                        class: if (state.queue_open)() { "vlc-icon-btn vlc-icon-btn-active vlc-mobile-mini-btn" } else { "vlc-icon-btn vlc-mobile-mini-btn" },
+                        r#type: "button",
+                        aria_label: "Open playback queue",
+                        onclick: move |_| state.queue_open.toggle(),
+                        ListVideo { size: "16px" }
+                    }
+                }
+            }
+        }
+
         // Native Mobile Bottom Tab Bar (visible <= 768px)
         nav {
             class: "vlc-mobile-tabbar",
@@ -231,7 +331,12 @@ pub fn MobileNavAndSheets() -> Element {
                 r#type: "button",
                 "data-testid": "mobile-tab-more",
                 onclick: move |_| state.mobile_more_open.toggle(),
-                LayoutGrid { size: "18px" }
+                span { class: "vlc-mob-tab-icon-wrap",
+                    LayoutGrid { size: "18px" }
+                    if active_downloads > 0 {
+                        span { class: "vlc-mob-badge", "{active_downloads}" }
+                    }
+                }
                 span { "Library" }
             }
             button {

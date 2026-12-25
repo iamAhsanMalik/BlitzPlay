@@ -1,12 +1,20 @@
 use crate::state::{format_time, use_player_state, MediaKind, NavSection};
 use dioxus::prelude::*;
+#[cfg(not(all(feature = "native", not(feature = "desktop"))))]
+use dioxus_blitzplay::core::MediaSource;
+use dioxus_blitzplay::PlayerContext;
 use dioxus_components::badge::{Badge, BadgeVariant};
 use dioxus_components::progress::Progress;
-use dioxus_icons::lucide::{Disc3, FolderOpen, Play, Radio};
+use dioxus_icons::lucide::{Disc3, FolderOpen, Play, Radio, Upload};
+#[cfg(not(all(feature = "native", not(feature = "desktop"))))]
+use std::path::PathBuf;
+
+const SUPPORTED_FORMATS: [&str; 6] = ["MP4", "MKV", "WEBM", "FLAC", "MP3", "SRT / ASS"];
 
 #[component]
 pub fn HomeHub() -> Element {
     let mut state = use_player_state();
+    let engine = try_use_context::<PlayerContext>();
     let items = state.library.read().clone();
     let is_playing = (state.is_playing)();
     let notice = state.quick_open_notice.read().clone();
@@ -61,6 +69,11 @@ pub fn HomeHub() -> Element {
                                 let resume_s = (f64::from(item.duration_secs) * item.resume_pct / 100.0).round();
                                 state.position_secs.set(resume_s);
                                 state.is_playing.set(true);
+                                state.stage_visible.set(true);
+                                if let Some(eng) = engine {
+                                    eng.seek(resume_s);
+                                    eng.play();
+                                }
                             },
                             div { class: "vlc-resume-thumb",
                                 Badge { variant: BadgeVariant::Primary, "{item.resolution}" }
@@ -106,6 +119,9 @@ pub fn HomeHub() -> Element {
                                 state.active_index.set(idx);
                                 state.position_secs.set(0.0);
                                 state.is_playing.set(true);
+                                if let Some(eng) = engine {
+                                    eng.play();
+                                }
                             },
                             div { class: "vlc-album-art",
                                 Disc3 { size: "34px" }
@@ -118,19 +134,26 @@ pub fn HomeHub() -> Element {
             }
 
             div { class: "vlc-hub-bottom-grid",
-                div { class: "vlc-dropzone-card", "data-testid": "quick-open-dropzone",
-                    FolderOpen { size: "24px" }
-                    div { style: "display: flex; flex-direction: column; gap: 4px;",
-                        span { class: "vlc-media-title", "Drop media files or browse locally" }
-                        span { class: "vlc-media-sub", "Supports MKV, MP4, FLAC, HLS (.m3u8), RTSP, and M3U playlists" }
+                div { class: "vlc-dropzone-card vlc-dropzone-enhanced", "data-testid": "quick-open-dropzone",
+                    div { class: "vlc-dropzone-badge-icon",
+                        Upload { size: "22px" }
                     }
-                    div { style: "display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;",
+                    div { class: "vlc-dropzone-copy",
+                        span { class: "vlc-media-title", "Drop media files or browse locally" }
+                        span { class: "vlc-media-sub", "Drag videos, lossless audio, or external subtitles anywhere on the window" }
+                    }
+                    div { class: "vlc-dropzone-formats",
+                        for fmt in SUPPORTED_FORMATS {
+                            span { key: "dzf-{fmt}", class: "vlc-format-pill vlc-mono", "{fmt}" }
+                        }
+                    }
+                    div { class: "vlc-dropzone-actions",
                         {
                             #[cfg(all(feature = "native", not(feature = "desktop")))]
                             {
                                 rsx! {
                                     button {
-                                        class: "vlc-quick-open-btn",
+                                        class: "vlc-btn-accent vlc-dropzone-primary-btn",
                                         r#type: "button",
                                         "data-testid": "dropzone-browse-files",
                                         onclick: move |_| crate::components::topbar::open_native_media_dialog(state),
@@ -143,7 +166,7 @@ pub fn HomeHub() -> Element {
                             {
                                 rsx! {
                                     label {
-                                        class: "vlc-quick-open-btn",
+                                        class: "vlc-btn-accent vlc-dropzone-primary-btn",
                                         "data-testid": "dropzone-browse-files",
                                         input {
                                             class: "vlc-sr-only-input",
@@ -156,6 +179,10 @@ pub fn HomeHub() -> Element {
                                                     .into_iter()
                                                     .map(|f| f.name())
                                                     .collect();
+                                                if let (Some(eng), Some(first)) = (engine, files.first()) {
+                                                    eng.load(MediaSource::LocalFile(PathBuf::from(first)));
+                                                    eng.play();
+                                                }
                                                 state.ingest_local_files(files);
                                             },
                                         }
@@ -189,7 +216,7 @@ pub fn HomeHub() -> Element {
                             rect { x: "13", y: "8", width: "2", height: "2", fill: "#ff7a00" }
                             rect { x: "10", y: "11", width: "2", height: "1", fill: "#ff7a00" }
                         }
-                        div { style: "display: flex; flex-direction: column; gap: 2px;",
+                        div { style: "display: flex; flex-direction: column; gap: 4px;",
                             span { class: "vlc-media-title", "Ready when you are" }
                             span { class: "vlc-media-sub", "Hit Play or press Ctrl+K to jump straight in" }
                         }

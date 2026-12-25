@@ -1,0 +1,1010 @@
+/* ==========================================================================
+   PR #8 — Comprehensive UI Polish, IDM Download Manager, Media Buttons &
+   Native Mobile App-Like Experience (Bottom Sheets + Mini-Player + Drill-Down)
+   ========================================================================== */
+
+/* 1. Prevent critical layout shift when closing modals/popovers */
+.vlc-shell {
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+  overflow: clip;
+}
+
+/* 2. Topbar search pill: prevent placeholder truncation on 1280px desktop */
+.vlc-search-pill {
+  min-width: 290px;
+  width: 100%;
+  max-width: 410px;
+}
+
+/* 3. Fix unstyled dioxus-ui Tabs across Music, Equalizer, Subtitles & Queue */
+.vlc-root [role="tablist"] {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  background: var(--vlc-bg-deep);
+  border: 1px solid var(--vlc-border);
+  border-radius: 10px;
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.vlc-root [role="tab"] {
+  appearance: none;
+  background: transparent;
+  border: none;
+  border-radius: 7px;
+  padding: 6px 13px;
+  color: var(--vlc-text-muted);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  line-height: 1.2;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.vlc-root [role="tab"]:hover {
+  color: var(--vlc-text);
+  background: var(--vlc-surface-hover);
+}
+
+.vlc-root [role="tab"][aria-selected="true"],
+.vlc-root [role="tab"][data-state="active"] {
+  background: var(--vlc-surface-elevated, var(--vlc-surface));
+  color: var(--vlc-text);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
+}
+
+/* 4. Fix unstyled CommandPalette search input */
+.vlc-command-modal {
+  background: var(--vlc-surface);
+  border: 1px solid var(--vlc-border-strong);
+  z-index: 95;
+}
+
+.vlc-command-modal input {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--vlc-bg-deep);
+  color: var(--vlc-text);
+  border: 1px solid var(--vlc-border-strong);
+  border-radius: 9px;
+  padding: 10px 14px;
+  font-size: 0.88rem;
+  font-family: inherit;
+  outline: none;
+  margin-bottom: 10px;
+}
+
+.vlc-command-modal input:focus {
+  border-color: var(--vlc-accent);
+}
+
+.vlc-command-modal input::placeholder {
+  color: var(--vlc-text-muted);
+}
+
+/* 5. Opaque Popovers (Equalizer & Subtitles) — eliminate bleed-through & slider stub */
+.vlc-eq-popover,
+.vlc-sub-panel {
+  background: #14171f;
+  border: 1px solid var(--vlc-border-strong);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.58);
+  z-index: 75;
+}
+
+.vlc-root[data-theme="light"] .vlc-eq-popover,
+.vlc-root[data-theme="light"] .vlc-sub-panel,
+.vlc-root[data-theme="light"] .vlc-cone-menu,
+.vlc-root[data-theme="light"] .vlc-mobile-miniplayer {
+  background: #ffffff;
+  border-color: #d8dee9;
+}
+
+.vlc-popover-head {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--vlc-border);
+}
+
+.vlc-sub-slider-wrap {
+  width: 100%;
+  display: flex;
+  align-items: center;
+}
+
+.vlc-sub-slider-wrap > * {
+  width: 100%;
+  flex: 1;
+}
+
+.vlc-eq-freq {
+  white-space: nowrap;
+  font-size: 10px;
+  letter-spacing: -0.02em;
+}
+
+/* 6. Queue Drawer DragAndDropList — remove browser bullets & fix alignment */
+.vlc-drawer-scroll ul,
+.vlc-drawer-scroll ol {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vlc-drawer-scroll li {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: var(--vlc-bg-deep);
+  border: 1px solid var(--vlc-border);
+}
+
+.vlc-drawer-scroll li > button {
+  background: transparent;
+  border: none;
+  color: var(--vlc-text-muted);
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
+.vlc-drawer-scroll li > button:hover {
+  color: var(--vlc-text);
+  background: var(--vlc-surface-hover);
+}
+
+.vlc-dnd-move-btn {
+  color: var(--vlc-text-2, var(--vlc-text));
+  opacity: 0.82;
+}
+
+.vlc-dnd-move-btn:disabled {
+  opacity: 0.25;
+}
+
+/* 7. Non-overlapping OSD & Resume Pill */
+.vlc-keypress-osd {
+  top: 56px;
+  z-index: 85;
+}
+
+.vlc-resume-pill {
+  left: auto;
+  right: 22px;
+  bottom: 92px;
+  transform: none;
+  z-index: 35;
+}
+
+/* 8. Stage Caption & VideoStage Polish — zero overlap with title watermark */
+.vlc-video-backdrop-art {
+  padding-bottom: 52px;
+}
+
+.vlc-stage-caption {
+  margin-top: auto;
+  margin-bottom: 8px;
+  max-width: 86%;
+  align-self: center;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* 9. Polished Media Buttons & Player Bar */
+.vlc-play-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #ff8b2c 0%, var(--vlc-accent) 100%);
+  color: #ffffff;
+  border: none;
+  box-shadow: 0 4px 14px rgba(255, 107, 26, 0.34);
+  transition: transform 0.12s ease, box-shadow 0.14s ease, filter 0.14s ease;
+}
+
+.vlc-play-btn:hover {
+  transform: scale(1.05);
+  box-shadow: 0 6px 18px rgba(255, 107, 26, 0.45);
+  filter: brightness(1.06);
+}
+
+.vlc-play-btn:active {
+  transform: scale(0.96);
+}
+
+.vlc-icon-btn {
+  transition: background 0.13s ease, color 0.13s ease, border-color 0.13s ease, transform 0.1s ease;
+}
+
+.vlc-icon-btn:active {
+  transform: scale(0.94);
+}
+
+/* 10. Toolbar Divider (Videos filters & IDM Downloads) */
+.vlc-toolbar-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--vlc-border-strong);
+  margin: 0 4px;
+  flex-shrink: 0;
+}
+
+/* 11. Live TV EPG Readability & Fit */
+.vlc-epg-now-line {
+  z-index: 1;
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.vlc-epg-slot {
+  position: relative;
+  z-index: 2;
+}
+
+.vlc-epg-canvas {
+  min-width: 100%;
+}
+
+/* 12. Enhanced Drag-and-Drop Card & Overlay */
+.vlc-hub-bottom-grid {
+  align-items: stretch;
+}
+
+.vlc-dropzone-enhanced {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 12px;
+  padding: 22px 20px;
+  border: 1.5px dashed var(--vlc-border-strong);
+  background: var(--vlc-surface);
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.vlc-dropzone-enhanced:hover {
+  border-color: var(--vlc-accent);
+}
+
+.vlc-dropzone-badge-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--vlc-accent-soft);
+  color: var(--vlc-accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vlc-dropzone-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.vlc-dropzone-formats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.vlc-format-pill {
+  padding: 3px 8px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--vlc-bg-deep);
+  border: 1px solid var(--vlc-border);
+  color: var(--vlc-text-muted);
+}
+
+.vlc-dropzone-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+}
+
+.vlc-dropzone-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 16px;
+  border-radius: 9px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.vlc-dropzone-modal-card {
+  gap: 12px;
+  padding: 32px 28px;
+  border: 2px dashed var(--vlc-accent);
+  background: #14171f;
+}
+
+/* 13. IDM-Inspired Download Manager UI (Zero Horizontal Overflow) */
+.vlc-idm-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.vlc-idm-kpi-card {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 12px 14px;
+  background: var(--vlc-surface);
+  border: 1px solid var(--vlc-border);
+  border-radius: 12px;
+  min-width: 0;
+  text-align: left;
+  color: var(--vlc-text);
+  font-family: inherit;
+}
+
+.vlc-idm-kpi-btn {
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.vlc-idm-kpi-btn:hover {
+  border-color: var(--vlc-accent);
+}
+
+.vlc-idm-kpi-btn-active {
+  border-color: var(--vlc-accent);
+  background: var(--vlc-accent-soft);
+}
+
+.vlc-idm-kpi-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--vlc-bg-deep);
+  color: var(--vlc-text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.vlc-idm-kpi-accent {
+  background: var(--vlc-accent-soft);
+  color: var(--vlc-accent);
+}
+
+.vlc-idm-kpi-success {
+  background: rgba(25, 162, 52, 0.14);
+  color: var(--vlc-success);
+}
+
+.vlc-idm-kpi-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vlc-idm-kpi-label {
+  font-size: 11px;
+  color: var(--vlc-text-muted);
+}
+
+.vlc-idm-kpi-val {
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vlc-idm-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.vlc-idm-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.vlc-idm-batch-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.vlc-idm-table-wrap {
+  display: flex;
+  flex-direction: column;
+  background: var(--vlc-surface);
+  border: 1px solid var(--vlc-border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.vlc-idm-thead {
+  display: grid;
+  grid-template-columns: minmax(0, 2.3fr) 136px minmax(160px, 1.35fr) 108px 168px;
+  gap: 12px;
+  padding: 10px 16px;
+  background: var(--vlc-bg-deep);
+  border-bottom: 1px solid var(--vlc-border);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--vlc-text-subtle);
+}
+
+.vlc-idm-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2.3fr) 136px minmax(160px, 1.35fr) 108px 168px;
+  gap: 12px;
+  align-items: center;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--vlc-border);
+  min-width: 0;
+}
+
+.vlc-idm-row:last-child {
+  border-bottom: none;
+}
+
+.vlc-idm-row:hover {
+  background: var(--vlc-surface-hover);
+}
+
+.vlc-idm-cell-file {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.vlc-dl-card {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.vlc-dl-card-info {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.vlc-dl-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.vlc-dl-meta {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vlc-dl-status-failed {
+  background: rgba(239, 68, 68, 0.16);
+  color: #f87171;
+}
+
+.vlc-idm-badge {
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  background: var(--vlc-bg-deep);
+  border: 1px solid var(--vlc-border);
+  color: var(--vlc-text-muted);
+}
+
+.vlc-idm-resume-tag {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--vlc-success);
+}
+
+.vlc-idm-cell-size,
+.vlc-idm-cell-speed {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+  color: var(--vlc-text);
+  min-width: 0;
+}
+
+.vlc-idm-sub-cell,
+.vlc-idm-cell-speed span {
+  font-size: 10.5px;
+  color: var(--vlc-text-muted);
+}
+
+.vlc-idm-cell-prog {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.vlc-idm-segments {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 3px;
+  height: 8px;
+  width: 100%;
+}
+
+.vlc-idm-seg-track {
+  background: var(--vlc-bg-deep);
+  border-radius: 3px;
+  overflow: hidden;
+  height: 100%;
+}
+
+.vlc-idm-seg-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #ff8b2c 0%, var(--vlc-accent) 100%);
+  border-radius: 3px;
+  transition: width 0.25s ease;
+}
+
+.vlc-idm-seg-done {
+  background: var(--vlc-success);
+}
+
+.vlc-idm-seg-paused {
+  background: #9ca3af;
+}
+
+.vlc-idm-prog-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--vlc-text-muted);
+}
+
+.vlc-idm-mobile-only {
+  display: none;
+}
+
+.vlc-idm-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 36px 20px;
+  color: var(--vlc-text-muted);
+  font-size: 0.84rem;
+  text-align: center;
+}
+
+/* 14. Playlists Mobile Back Bar & Detail Header (hidden on desktop) */
+.vlc-pl-mobile-back {
+  display: none;
+}
+
+.vlc-pl-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.vlc-cone-sheet-chrome {
+  display: none;
+}
+
+/* 15. Mobile Mini-Player (hidden on desktop) */
+.vlc-mobile-miniplayer {
+  display: none;
+}
+
+.vlc-mob-tab-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vlc-mob-badge {
+  position: absolute;
+  top: -5px;
+  right: -9px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 99px;
+  background: var(--vlc-accent);
+  color: #ffffff;
+  font-size: 9.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ==========================================================================
+   MOBILE APP-LIKE EXPERIENCE (<= 768px)
+   ========================================================================== */
+@media (max-width: 768px) {
+  /* Hide desktop-only window buttons, cramped desktop player bar, and Ctrl+K hint */
+  .vlc-win-controls,
+  .vlc-player-bar,
+  .vlc-search-pill .dx-kbd-group,
+  .vlc-search-pill kbd,
+  .vlc-menu-kbd {
+    display: none !important;
+  }
+
+  .vlc-search-pill {
+    min-width: 0;
+    max-width: 100%;
+    padding: 0 12px;
+    height: 34px;
+  }
+
+  .vlc-topbar {
+    padding: 0 10px;
+    gap: 8px;
+  }
+
+  .vlc-stage {
+    padding: 12px 12px 142px;
+  }
+
+  .vlc-stage-header {
+    margin-bottom: 10px;
+  }
+
+  /* Compact, clean Mobile VideoStage */
+  .vlc-video-stage {
+    min-height: 184px;
+  }
+
+  .vlc-osd-top {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  /* Hide desktop 10%/30%/60%/90% jump pills on small phones to keep OSD clean */
+  .vlc-osd-controls-row > div:last-child .vlc-mini-btn:not([data-testid="ab-loop-btn"]) {
+    display: none;
+  }
+
+  /* Non-overlapping compact Resume Pill on mobile */
+  .vlc-resume-pill {
+    left: 12px;
+    right: 12px;
+    bottom: 130px;
+    justify-content: space-between;
+    padding: 8px 12px;
+  }
+
+  /* Native Mobile Mini-Player docked cleanly above bottom tab bar */
+  .vlc-mobile-miniplayer {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: 66px;
+    background: #161922;
+    border: 1px solid var(--vlc-border-strong);
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    z-index: 48;
+  }
+
+  .vlc-mobile-mini-progress {
+    width: 100%;
+    height: 3px;
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .vlc-mobile-mini-progress-fill {
+    height: 100%;
+    background: var(--vlc-accent);
+  }
+
+  .vlc-mobile-mini-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+  }
+
+  .vlc-mobile-mini-info {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1;
+    background: transparent;
+    border: none;
+    padding: 0;
+    text-align: left;
+    color: var(--vlc-text);
+    cursor: pointer;
+    font-family: inherit;
+  }
+
+  .vlc-mobile-mini-art {
+    width: 36px;
+    height: 36px;
+    border-radius: 9px;
+    background: var(--vlc-accent-soft);
+    color: var(--vlc-accent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .vlc-mobile-mini-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .vlc-mobile-mini-title {
+    font-size: 0.82rem;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .vlc-mobile-mini-sub {
+    font-size: 0.7rem;
+    color: var(--vlc-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .vlc-mobile-mini-controls {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .vlc-mobile-mini-play {
+    width: 38px;
+    height: 38px;
+    border-radius: 999px;
+    border: none;
+    background: var(--vlc-accent);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .vlc-mobile-mini-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  /* Native Mobile Bottom Sheets for ConeMenu, Equalizer, Subtitles, Queue & Modals */
+  .vlc-menu-clickaway {
+    background: rgba(0, 0, 0, 0.56);
+    z-index: 110;
+  }
+
+  .vlc-cone-sheet-chrome {
+    display: block;
+  }
+
+  .vlc-cone-menu,
+  .vlc-eq-popover,
+  .vlc-sub-panel,
+  .vlc-drawer {
+    position: fixed !important;
+    left: 0 !important;
+    right: 0 !important;
+    top: auto !important;
+    bottom: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 82dvh !important;
+    border-radius: 20px 20px 0 0 !important;
+    border-bottom: none !important;
+    padding: 10px 16px 24px !important;
+    overflow-y: auto !important;
+    z-index: 120 !important;
+    box-sizing: border-box !important;
+    box-shadow: 0 -14px 44px rgba(0, 0, 0, 0.55) !important;
+  }
+
+  .vlc-cone-menu .vlc-menu-row {
+    min-height: 44px;
+    font-size: 0.88rem;
+  }
+
+  .vlc-command-modal {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: auto;
+    width: 100%;
+    max-width: 100%;
+    max-height: 82dvh;
+    border-radius: 20px 20px 0 0;
+    margin: 0;
+  }
+
+  /* Videos View: crisp mobile horizontal-scroll filters + clean 1-col mobile cards */
+  .vlc-filter-scroll {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .vlc-media-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .vlc-media-card {
+    display: grid;
+    grid-template-columns: 128px minmax(0, 1fr);
+    gap: 10px;
+    align-items: center;
+    padding: 8px;
+  }
+
+  .vlc-media-thumb {
+    height: 82px;
+    min-height: 82px;
+    border-radius: 8px;
+  }
+
+  /* Playlists View: native master-detail mobile drill-down */
+  .vlc-pl-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .vlc-pl-root[data-mobile-detail="false"] .vlc-pl-detail {
+    display: none;
+  }
+
+  .vlc-pl-root[data-mobile-detail="true"] .vlc-pl-grid {
+    display: none;
+  }
+
+  .vlc-pl-root[data-mobile-detail="true"] .vlc-pl-mobile-back {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+
+  /* Music View: stack album hero cleanly on mobile */
+  .vlc-album-hero {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .vlc-album-hero-art {
+    width: 72px;
+    height: 72px;
+  }
+
+  /* IDM Download Manager on Mobile: 2x2 KPI strip + adaptive transfer cards */
+  .vlc-idm-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .vlc-idm-thead,
+  .vlc-idm-cell-size,
+  .vlc-idm-cell-speed {
+    display: none;
+  }
+
+  .vlc-idm-row {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 14px;
+  }
+
+  .vlc-idm-mobile-only {
+    display: inline;
+  }
+
+  .vlc-dl-card-actions {
+    justify-content: flex-end;
+  }
+}
+
+/* Command Palette unified search bar with leading Search icon + ESC badge */
+.vlc-cmd-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  height: 42px;
+  background: var(--vlc-bg-deep);
+  border: 1px solid var(--vlc-border-strong);
+  border-radius: 10px;
+  margin-bottom: 10px;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.vlc-cmd-search-bar:focus-within {
+  border-color: var(--vlc-accent);
+  box-shadow: 0 0 0 2px var(--vlc-accent-soft);
+}
+
+.vlc-cmd-search-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--vlc-text-muted);
+  flex-shrink: 0;
+}
+
+.vlc-cmd-search-bar input {
+  flex: 1;
+  min-width: 0;
+  background: transparent !important;
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  height: 100%;
+  color: var(--vlc-text);
+  font-size: 0.88rem;
+}
+
+.vlc-cmd-esc-hint {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--vlc-text-muted);
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--vlc-border);
+  background: var(--vlc-surface);
+  flex-shrink: 0;
+}
