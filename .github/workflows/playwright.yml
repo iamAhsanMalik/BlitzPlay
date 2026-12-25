@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -20,12 +23,28 @@ jobs:
         with:
           toolchain: 1.98.1
           targets: x86_64-unknown-linux-gnu,wasm32-unknown-unknown
+          cache: "false"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: dx-web-release
+          cache-all-crates: "true"
           cache-on-failure: "true"
-      - uses: DioxusLabs/dioxus-ci/actions/install-dioxus-cli@v0.1.0
+          cache-directories: target/dx
+      - name: Cache dioxus-cli & wasm tools
+        id: cache-dx
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/dx
+            ~/.local/share/dioxus
+            ~/.cache/dioxus
+          key: ${{ runner.os }}-dx-cli-0.7.9-v1
+      - if: steps.cache-dx.outputs.cache-hit != 'true'
+        uses: DioxusLabs/dioxus-ci/actions/install-dioxus-cli@v0.1.0
         with:
           version: 0.7.9
       - name: Build web bundle
-        run: dx bundle --web --release
+        run: dx bundle --web --release --features web
       - name: Stage static bundle
         run: |
           PUBLIC_DIR=$(find target -type f -path '*/web/public/index.html' -printf '%h\n' 2>/dev/null | head -n 1)
@@ -55,7 +74,7 @@ jobs:
           name: vlc-ui-web-dist
           path: dist-web
       - name: Install Playwright
-        run: cd playwright && npm install && npx playwright install --with-deps chromium
+        run: cd playwright && npm install --no-audit --no-fund && npx playwright install --with-deps chromium
       - name: Run E2E tests
         env:
           PLAYWRIGHT_STATIC_DIR: ${{ github.workspace }}/dist-web
