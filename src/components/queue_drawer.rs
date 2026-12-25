@@ -2,6 +2,7 @@ use crate::state::{
     format_time, use_player_state, BookmarkItem, MediaKind, PlaybackEngine, RepeatMode,
 };
 use dioxus::prelude::*;
+use dioxus_blitzplay::PlayerContext;
 use dioxus_components::badge::{Badge, BadgeVariant};
 use dioxus_components::drag_and_drop_list::DragAndDropList;
 use dioxus_components::tabs::{TabContent, TabList, TabTrigger, Tabs};
@@ -19,6 +20,7 @@ const CHAPTERS: [(&str, u32, u32); 4] = [
 #[component]
 pub fn QueueDrawer() -> Element {
     let mut state = use_player_state();
+    let engine = try_use_context::<PlayerContext>();
     if !(state.queue_open)() {
         return rsx! {};
     }
@@ -203,6 +205,9 @@ pub fn QueueDrawer() -> Element {
                                     onclick: move |_| {
                                         let next = (state.repeat_mode)().next();
                                         state.repeat_mode.set(next);
+                                        if let Some(eng) = engine {
+                                            eng.cycle_repeat();
+                                        }
                                     },
                                     Repeat { size: "12px" }
                                     span { "{repeat.label()}" }
@@ -246,7 +251,11 @@ pub fn QueueDrawer() -> Element {
                                             key: "ch-{idx}",
                                             r#type: "button",
                                             class: if is_active { "vlc-chapter-card vlc-chapter-card-active" } else { "vlc-chapter-card" },
-                                            onclick: move |_| state.seek(f64::from(start)),
+                                            onclick: move |_| {
+                                                let t = f64::from(start);
+                                                state.seek(t);
+                                                if let Some(eng) = engine { eng.seek(t); }
+                                            },
                                             div { class: "vlc-chapter-top",
                                                 span { class: "vlc-chapter-num vlc-mono", "{idx + 1:02}" }
                                                 div { class: "vlc-chapter-info",
@@ -309,7 +318,11 @@ pub fn QueueDrawer() -> Element {
                                     button {
                                         class: "vlc-bm-jump",
                                         r#type: "button",
-                                        onclick: move |_| state.seek(f64::from(bm.time_secs)),
+                                        onclick: move |_| {
+                                            let t = f64::from(bm.time_secs);
+                                            state.seek(t);
+                                            if let Some(eng) = engine { eng.seek(t); }
+                                        },
                                         span { class: "vlc-bm-time vlc-mono", "{format_time(bm.time_secs)}" }
                                         span { class: "vlc-bm-label", "{bm.label}" }
                                     }
