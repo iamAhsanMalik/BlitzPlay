@@ -1,0 +1,303 @@
+use crate::state::{
+    format_time, use_player_state, AspectMode, DownloadJob, DownloadStatus, PlaybackEngine,
+    StageMode,
+};
+use dioxus::prelude::*;
+use dioxus_components::badge::{Badge, BadgeVariant};
+use dioxus_icons::lucide::{Download, Maximize2, Minimize2, Pause, Play, Repeat, X};
+
+#[component]
+pub fn VideoStage() -> Element {
+    let mut state = use_player_state();
+    let mode = (state.stage_mode)();
+    if mode == StageMode::Library {
+        return rsx! {};
+    }
+
+    let current = state.current_item();
+    let playing = (state.is_playing)();
+    let pos = (state.position_secs)();
+    let dur = f64::from(current.duration_secs.max(1));
+    let pct = (pos / dur * 100.0).clamp(0.0, 100.0);
+    let vol = (state.volume_pct)();
+    let loop_a = (state.loop_a)();
+    let loop_b = (state.loop_b)();
+    let aspect = (state.aspect_mode)();
+    let vfx = (state.video_effects)();
+    let active_sub = state.subtitle_track.read().clone();
+    let sub_font = (state.subtitle_font_px)();
+    let sub_delay = (state.subtitle_delay_ms)();
+    let vfx_style = format!(
+        "filter: {}; transform: {};",
+        vfx.css_filter(),
+        vfx.css_transform()
+    );
+    let mut osd_visible = use_signal(|| true);
+    let mut hover_secs = use_signal(|| None::<u32>);
+
+    let stage_class = match mode {
+        StageMode::Fullscreen => "vlc-video-stage vlc-video-stage-fullscreen",
+        StageMode::MiniPlayer => "vlc-video-stage vlc-video-stage-mini",
+        _ => "vlc-video-stage",
+    };
+
+    let vol_class = if vol > 150.0 {
+        "vlc-vol-badge vlc-vol-danger"
+    } else if vol > 100.0 {
+        "vlc-vol-badge vlc-vol-boost"
+    } else {
+        "vlc-vol-badge"
+    };
+
+    rsx! {
+        section {
+            class: "{stage_class}",
+            "data-testid": "video-stage",
+            "data-stage-mode": mode.as_attr(),
+            onpointerenter: move |_| osd_visible.set(true),
+            onpointerleave: move |_| {
+                if playing {
+                    osd_visible.set(false);
+                }
+                hover_secs.set(None);
+            },
+
+            div {
+                class: "vlc-video-surface vlc-art-{current.id}",
+                "data-testid": "player-video-surface",
+                "data-aspect": aspect.as_attr(),
+                style: "{vfx_style}",
+                onclick: move |_| {
+                    if state.settings.read().click_video_to_pause {
+                        state.toggle_play();
+                        state.show_osd("Click", if (state.is_playing)() { "Play" } else { "Pause" });
+                    }
+                },
+                ondoubleclick: move |_| {
+                    let next = if (state.stage_mode)() == StageMode::Fullscreen {
+                        StageMode::Embedded
+                    } else {
+                        StageMode::Fullscreen
+                    };
+                    state.stage_mode.set(next);
+                    state.show_osd("F", if next == StageMode::Fullscreen { "Fullscreen" } else { "Windowed" });
+                },
+                div { class: "vlc-video-backdrop-art",
+                    span { class: "vlc-video-title-watermark", "{current.title}" }
+                    span { class: "vlc-media-sub", "{current.resolution} · {current.codec} · Aspect {aspect.label()}" }
+                }
+            }
+
+            div {
+                class: if osd_visible() { "vlc-osd-overlay vlc-osd-visible" } else { "vlc-osd-overlay" },
+                "data-testid": "video-osd",
+                div { class: "vlc-osd-top",
+                    div { style: "display: flex; align-items: center; gap: 8px;",
+                        Badge { variant: BadgeVariant::Primary, "{current.resolution}" }
+                        span { class: "{vol_class}", "Vol {vol:.0}%" }
+                        if let (Some(a), Some(b)) = (loop_a, loop_b) {
+                            span { class: "vlc-chip vlc-chip-active vlc-bidi-ltr",
+                                "A-B {format_time(a as u32)}–{format_time(b as u32)}"
+                            }
+                        }
+                    }
+                    div { style: "display: flex; align-items: center; gap: 6px;",
+                        for asp in AspectMode::ALL {
+                            button {
+                                key: "asp-{asp.as_attr()}",
+                                r#type: "button",
+                                class: if aspect == asp { "vlc-mini-btn vlc-chip-active" } else { "vlc-mini-btn" },
+                                onclick: move |evt| {
+                                    evt.stop_propagation();
+                                    state.aspect_mode.set(asp);
+                                },
+                                "{asp.label()}"
+                            }
+                        }
+                        button {
+                            class: "vlc-icon-btn",
+                            r#type: "button",
+                            aria_label: "Download current video",
+                            title: "Download current video (yt-dlp)",
+                            onclick: move |evt| {
+                                evt.stop_propagation();
+                                let cur = state.current_item();
+                                let id = format!("dl-stage-{}", state.downloads.read().len() + 1);
+                                state.downloads.write().insert(
+                                    0,
+                                    DownloadJob {
+                                        id,
+                                        title: format!("{} ({})", cur.title, cur.resolution),
+                                        url: format!("vlc://stream/{}", cur.id),
+                                        format: "Video + Audio".to_string(),
+                                        quality: cur.resolution.to_string(),
+                                        container: "MKV".to_string(),
+                                        size_label: "0 MB / 1.12 GB".to_string(),
+                                        speed_label: "16.0 MB/s".to_string(),
+                                        eta_label: "01:08".to_string(),
+                                        progress_pct: 5.0,
+                                        embed_subs: true,
+                                        status: DownloadStatus::Downloading,
+                                    },
+                                );
+                                state.show_osd("Download", format!("Queued {}", cur.title));
+                            },
+                            Download { size: "15px" }
+                        }
+                        button {
+                            class: "vlc-icon-btn",
+                            r#type: "button",
+                            aria_label: "Toggle Fullscreen",
+                            onclick: move |evt| {
+                                evt.stop_propagation();
+                                let next = if mode == StageMode::Fullscreen {
+                                    StageMode::Embedded
+                                } else {
+                                    StageMode::Fullscreen
+                                };
+                                state.stage_mode.set(next);
+                            },
+                            Maximize2 { size: "15px" }
+                        }
+                        button {
+                            class: "vlc-icon-btn",
+                            r#type: "button",
+                            aria_label: "Toggle Mini Player",
+                            onclick: move |evt| {
+                                evt.stop_propagation();
+                                let next = if mode == StageMode::MiniPlayer {
+                                    StageMode::Embedded
+                                } else {
+                                    StageMode::MiniPlayer
+                                };
+                                state.mini_player.set(next == StageMode::MiniPlayer);
+                                state.stage_mode.set(next);
+                            },
+                            Minimize2 { size: "15px" }
+                        }
+                        button {
+                            class: "vlc-icon-btn",
+                            r#type: "button",
+                            aria_label: "Close Video Stage",
+                            onclick: move |evt| {
+                                evt.stop_propagation();
+                                state.mini_player.set(false);
+                                state.stage_mode.set(StageMode::Library);
+                            },
+                            X { size: "15px" }
+                        }
+                    }
+                }
+
+                if active_sub != "off" {
+                    div {
+                        class: "vlc-stage-caption",
+                        "data-testid": "stage-subtitle-overlay",
+                        dir: if active_sub == "ur" || active_sub == "ar" { "rtl" } else { "ltr" },
+                        style: "font-size: {sub_font}px;",
+                        if active_sub == "ur" {
+                            "ہمیں روشنی کی طرف بڑھنا ہوگا۔"
+                        } else if active_sub == "ar" {
+                            "يجب أن نمضي قدماً نحو النور."
+                        } else if active_sub == "es" {
+                            "Debemos seguir adelante hacia la luz."
+                        } else {
+                            "We must keep moving forward toward the light."
+                        }
+                        if sub_delay != 0 {
+                            span { class: "vlc-bidi-ltr", style: "font-size: 0.7rem; opacity: 0.75; margin-inline-start: 8px;",
+                                "({sub_delay:+}ms)"
+                            }
+                        }
+                    }
+                }
+                div { class: "vlc-osd-bottom",
+                    if let Some(h_sec) = hover_secs() {
+                        div { class: "vlc-hover-preview-pill vlc-bidi-ltr",
+                            "Preview {format_time(h_sec)}"
+                        }
+                    }
+                    div { class: "vlc-stage-seek-track",
+                        div {
+                            class: "vlc-stage-seek-fill",
+                            style: "width: {pct:.2}%;",
+                        }
+                        if let Some(a) = loop_a {
+                            div {
+                                class: "vlc-ab-marker",
+                                style: "left: {(a / dur * 100.0).clamp(0.0, 100.0):.2}%;",
+                                title: "Loop A",
+                            }
+                        }
+                        if let Some(b) = loop_b {
+                            div {
+                                class: "vlc-ab-marker",
+                                style: "left: {(b / dur * 100.0).clamp(0.0, 100.0):.2}%;",
+                                title: "Loop B",
+                            }
+                        }
+                    }
+                    div { class: "vlc-osd-controls-row",
+                        div { style: "display: flex; align-items: center; gap: 8px;",
+                            button {
+                                class: "vlc-play-btn",
+                                r#type: "button",
+                                aria_label: if playing { "Pause video" } else { "Play video" },
+                                onclick: move |evt| {
+                                    evt.stop_propagation();
+                                    state.toggle_play();
+                                },
+                                if playing { Pause { size: "15px" } } else { Play { size: "15px" } }
+                            }
+                            span { class: "vlc-bidi-ltr", style: "font-size: 0.78rem;",
+                                "{format_time(pos as u32)} / {format_time(current.duration_secs)}"
+                            }
+                        }
+                        div { style: "display: flex; align-items: center; gap: 6px;",
+                            for step in [10u32, 30, 60, 90] {
+                                button {
+                                    key: "jump-{step}",
+                                    r#type: "button",
+                                    class: "vlc-mini-btn vlc-bidi-ltr",
+                                    onpointerenter: move |_| hover_secs.set(Some((dur * f64::from(step) / 100.0) as u32)),
+                                    onclick: move |evt| {
+                                        evt.stop_propagation();
+                                        state.seek(dur * f64::from(step) / 100.0);
+                                    },
+                                    "{step}%"
+                                }
+                            }
+                            button {
+                                class: "vlc-mini-btn",
+                                r#type: "button",
+                                "data-testid": "ab-loop-btn",
+                                onclick: move |evt| {
+                                    evt.stop_propagation();
+                                    match (loop_a, loop_b) {
+                                        (None, _) => state.loop_a.set(Some(pos)),
+                                        (Some(a), None) => {
+                                            let b = (pos.max(a + 5.0)).min(dur);
+                                            state.loop_b.set(Some(b));
+                                        }
+                                        (Some(_), Some(_)) => {
+                                            state.loop_a.set(None);
+                                            state.loop_b.set(None);
+                                        }
+                                    }
+                                },
+                                Repeat { size: "12px" }
+                                span {
+                                    match (loop_a, loop_b) {
+                                        (None, _) => "Set A",
+                                        (Some(_), None) => "Set B",
+                                        (Some(_), Some(_)) => "Clear A-B",
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

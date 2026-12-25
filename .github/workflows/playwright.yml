@@ -3,8 +3,27 @@ name: Playwright Tests
 on:
   push:
     branches: [main]
+    paths:
+      - src/**
+      - assets/**
+      - playwright/**
+      - Dioxus.toml
+      - .github/workflows/playwright.yml
+      - Cargo.toml
+      - Cargo.lock
   pull_request:
-    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - src/**
+      - assets/**
+      - playwright/**
+      - Dioxus.toml
+      - .github/workflows/playwright.yml
+      - Cargo.toml
+      - Cargo.lock
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -12,6 +31,10 @@ concurrency:
 
 jobs:
   build:
+    if: github.event.pull_request.draft != true
+    permissions:
+      contents: read
+      pull-requests: write
     timeout-minutes: 25
     runs-on: ubuntu-latest
     steps:
@@ -20,13 +43,32 @@ jobs:
         with:
           toolchain: 1.98.1
           targets: x86_64-unknown-linux-gnu,wasm32-unknown-unknown
+          cache: "false"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: dx-web-release
+          cache-all-crates: "true"
           cache-on-failure: "true"
-      - uses: DioxusLabs/dioxus-ci/actions/install-dioxus-cli@v0.1.0
+          cache-directories: target/dx
+      - name: Cache dioxus-cli & wasm tools
+        id: cache-dx
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/dx
+            ~/.local/share/dioxus
+            ~/.cache/dioxus
+          key: ${{ runner.os }}-dx-cli-0.7.9-v1
+      - if: steps.cache-dx.outputs.cache-hit != 'true'
+        uses: DioxusLabs/dioxus-ci/actions/install-dioxus-cli@v0.1.0
         with:
           version: 0.7.9
-      - name: Build web bundle
-        run: dx bundle --web --release
-      - name: Stage static bundle
+      - name: Build web bundle once
+        run: dx bundle --web --release --features web
+      - name: Stage static bundle & record WASM/JS sizes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           PUBLIC_DIR=$(find target -type f -path '*/web/public/index.html' -printf '%h\n' 2>/dev/null | head -n 1)
           if [ -z "$PUBLIC_DIR" ]; then
@@ -35,16 +77,37 @@ jobs:
           fi
           mkdir -p dist-web
           cp -r "$PUBLIC_DIR"/. dist-web/
+          {
+            echo "### VLC UI Web Bundle Sizes (\`${GITHUB_SHA:0:7}\`)"
+            echo ""
+            echo "| Asset | Raw (KB) | Gzip (KB) |"
+            echo "|---|---:|---:|"
+            find dist-web -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.css' \) | sort | while read -r f; do
+              raw=$(stat -c%s "$f")
+              gz=$(gzip -c "$f" | wc -c)
+              awk -v name="${f#dist-web/}" -v r="$raw" -v g="$gz" 'BEGIN { printf "| `%s` | %.1f | %.1f |\n", name, r/1024, g/1024 }'
+            done
+          } > bundle-sizes.md
+          cat bundle-sizes.md >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$PR_NUMBER" ]; then
+            gh pr comment "$PR_NUMBER" --body-file bundle-sizes.md || true
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: vlc-ui-web-dist
           path: dist-web
           retention-days: 1
 
-  e2e:
+  playwright-tests:
     needs: build
+    if: github.event.pull_request.draft != true
     timeout-minutes: 20
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shardIndex: [1, 2]
+        shardTotal: [2]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -54,9 +117,40 @@ jobs:
         with:
           name: vlc-ui-web-dist
           path: dist-web
-      - name: Install Playwright
-        run: cd playwright && npm install && npx playwright install --with-deps chromium
-      - name: Run E2E tests
+      - name: Cache Playwright npm packages
+        id: npm-cache
+        uses: actions/cache@v4
+        with:
+          path: playwright/node_modules
+          key: ${{ runner.os }}-pw-npm-${{ hashFiles('playwright/package.json') }}
+      - name: Install npm dependencies (cache miss only)
+        if: steps.npm-cache.outputs.cache-hit != 'true'
+        working-directory: ./playwright
+        run: npm install --no-audit --no-fund
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('playwright/package.json') }}
+      - name: Install Playwright browsers & OS deps (cache miss)
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        working-directory: ./playwright
+        run: npx playwright install --with-deps chromium
+      - name: Install Playwright OS deps (cache hit)
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        working-directory: ./playwright
+        run: npx playwright install-deps chromium
+      - name: Run Playwright E2E + Axe WCAG 2.1 AA + Mobile Viewport
         env:
           PLAYWRIGHT_STATIC_DIR: ${{ github.workspace }}/dist-web
-        run: cd playwright && npx playwright test
+          SHARD_INDEX: ${{ matrix.shardIndex }}
+          SHARD_TOTAL: ${{ matrix.shardTotal }}
+        run: cd ./playwright && npx playwright test --shard="${SHARD_INDEX}/${SHARD_TOTAL}"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-report-${{ matrix.shardIndex }}
+          path: playwright/playwright-report
+          if-no-files-found: ignore
+          retention-days: 1

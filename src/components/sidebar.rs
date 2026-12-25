@@ -1,7 +1,7 @@
 use crate::state::{use_player_state, NavSection};
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
-    Film, Folder, House, ListMusic, Moon, Music, PanelLeft, Radio, Settings, Sun,
+    Bookmark, Clock, Download, Film, Folder, House, ListMusic, Music, Radio, Settings,
 };
 
 #[component]
@@ -9,7 +9,7 @@ pub fn LibrarySidebar() -> Element {
     let mut state = use_player_state();
     let collapsed = (state.sidebar_collapsed)();
     let active = (state.active_section)();
-    let is_dark = (state.dark_mode)();
+    let pinned = state.pinned_folders.read().clone();
 
     let sections = [
         NavSection::Home,
@@ -18,34 +18,24 @@ pub fn LibrarySidebar() -> Element {
         NavSection::Playlists,
         NavSection::Folders,
         NavSection::Network,
+        NavSection::Recent,
+        NavSection::Downloads,
         NavSection::Settings,
     ];
 
     rsx! {
         aside {
             class: if collapsed { "vlc-sidebar vlc-sidebar-collapsed" } else { "vlc-sidebar" },
-            nav { aria_label: "Library navigation", style: "display: flex; flex-direction: column; gap: 4px; flex: 1;",
-                div { class: "vlc-brand-row",
-                    if !collapsed {
-                        span { class: "vlc-brand",
-                            span { class: "vlc-cone-dot" }
-                            span { "VLC UI" }
-                        }
-                    }
-                    button {
-                        class: "vlc-icon-btn",
-                        r#type: "button",
-                        aria_label: "Toggle sidebar",
-                        onclick: move |_| state.sidebar_collapsed.toggle(),
-                        PanelLeft { size: "16px" }
-                    }
-                }
+            "data-testid": "vlc-sidebar",
+            nav { aria_label: "Library navigation", class: "vlc-sidebar-nav",
                 for section in sections {
                     button {
                         key: "{section.label()}",
                         class: if active == section { "vlc-nav-item vlc-nav-item-active" } else { "vlc-nav-item" },
                         r#type: "button",
-                        onclick: move |_| state.active_section.set(section),
+                        "data-testid": "nav-{section.label().to_lowercase()}",
+                        title: "{section.label()}",
+                        onclick: move |_| state.navigate_to(section),
                         match section {
                             NavSection::Home => rsx! { House { size: "16px" } },
                             NavSection::Videos => rsx! { Film { size: "16px" } },
@@ -53,6 +43,8 @@ pub fn LibrarySidebar() -> Element {
                             NavSection::Playlists => rsx! { ListMusic { size: "16px" } },
                             NavSection::Folders => rsx! { Folder { size: "16px" } },
                             NavSection::Network => rsx! { Radio { size: "16px" } },
+                            NavSection::Recent => rsx! { Clock { size: "16px" } },
+                            NavSection::Downloads => rsx! { Download { size: "16px" } },
                             NavSection::Settings => rsx! { Settings { size: "16px" } },
                         }
                         if !collapsed {
@@ -60,20 +52,23 @@ pub fn LibrarySidebar() -> Element {
                         }
                     }
                 }
-            }
-            button {
-                class: "vlc-nav-item",
-                r#type: "button",
-                aria_label: "Toggle color theme",
-                onclick: move |_| state.dark_mode.toggle(),
-                if is_dark {
-                    Sun { size: "16px" }
-                } else {
-                    Moon { size: "16px" }
-                }
-                if !collapsed {
-                    span {
-                        if is_dark { "Light Theme" } else { "Dark Theme" }
+
+                if !collapsed && !pinned.is_empty() {
+                    div { class: "vlc-sidebar-pins",
+                        span { class: "vlc-sidebar-pins-label", "Pinned" }
+                        for folder in pinned {
+                            button {
+                                key: "pin-{folder}",
+                                class: "vlc-nav-item vlc-pin-item",
+                                r#type: "button",
+                                onclick: move |_| {
+                                    state.active_folder.set(folder.clone());
+                                    state.navigate_to(NavSection::Folders);
+                                },
+                                Bookmark { size: "13px" }
+                                span { class: "vlc-pin-text", "{folder.rsplit('/').next().unwrap_or(&folder)}" }
+                            }
+                        }
                     }
                 }
             }

@@ -1,3 +1,5 @@
+use crate::effects::{EqPreset, SpatializerState, VideoEffectsState};
+use crate::theme::{AccentPreset, LayoutDir, ThemeMode};
 use dioxus::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -8,6 +10,8 @@ pub enum NavSection {
     Playlists,
     Folders,
     Network,
+    Recent,
+    Downloads,
     Settings,
 }
 
@@ -20,7 +24,58 @@ impl NavSection {
             Self::Playlists => "Playlists",
             Self::Folders => "Folders",
             Self::Network => "Network",
+            Self::Recent => "Recent",
+            Self::Downloads => "Downloads",
             Self::Settings => "Settings",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum StageMode {
+    #[default]
+    Library,
+    Embedded,
+    Fullscreen,
+    MiniPlayer,
+}
+
+impl StageMode {
+    pub const fn as_attr(self) -> &'static str {
+        match self {
+            Self::Library => "library",
+            Self::Embedded => "embedded",
+            Self::Fullscreen => "fullscreen",
+            Self::MiniPlayer => "mini-player",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum AspectMode {
+    #[default]
+    Ratio16x9,
+    Ratio21x9,
+    Ratio4x3,
+    Fill,
+}
+
+impl AspectMode {
+    pub const ALL: [Self; 4] = [Self::Ratio16x9, Self::Ratio21x9, Self::Ratio4x3, Self::Fill];
+    pub const fn as_attr(self) -> &'static str {
+        match self {
+            Self::Ratio16x9 => "16:9",
+            Self::Ratio21x9 => "21:9",
+            Self::Ratio4x3 => "4:3",
+            Self::Fill => "fill",
+        }
+    }
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Ratio16x9 => "16:9",
+            Self::Ratio21x9 => "21:9",
+            Self::Ratio4x3 => "4:3",
+            Self::Fill => "Fill",
         }
     }
 }
@@ -33,12 +88,134 @@ pub enum MediaKind {
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct MediaItem {
-    pub id: &'static str,
-    pub title: &'static str,
-    pub subtitle: &'static str,
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub artist_or_studio: String,
+    pub codec: String,
     pub duration_secs: u32,
+    pub resume_pct: f64,
+    pub watched: bool,
     pub kind: MediaKind,
-    pub resolution: &'static str,
+    pub resolution: String,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum LocalFileAction {
+    Media(MediaItem),
+    Subtitle(String),
+}
+
+pub fn classify_local_file(filename: &str) -> LocalFileAction {
+    let trimmed = filename.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.ends_with(".srt")
+        || lower.ends_with(".vtt")
+        || lower.ends_with(".ass")
+        || lower.ends_with(".ssa")
+    {
+        return LocalFileAction::Subtitle(trimmed.to_string());
+    }
+    let ext = trimmed
+        .rsplit('.')
+        .next()
+        .unwrap_or("MEDIA")
+        .to_ascii_uppercase();
+    let stem = trimmed
+        .rsplit_once('.')
+        .map(|(s, _)| s)
+        .unwrap_or(trimmed)
+        .replace(['_', '-'], " ");
+    let is_audio = matches!(
+        lower.rsplit('.').next().unwrap_or(""),
+        "mp3" | "flac" | "wav" | "ogg" | "aac" | "m4a" | "opus" | "alac"
+    );
+    let kind = if is_audio {
+        MediaKind::Audio
+    } else {
+        MediaKind::Video
+    };
+    let slug: String = stem
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(18)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    LocalFileAction::Media(MediaItem {
+        id: format!("local-{slug}"),
+        title: if stem.is_empty() {
+            trimmed.to_string()
+        } else {
+            stem
+        },
+        subtitle: format!("Local file · {trimmed}"),
+        artist_or_studio: "Local Device".to_string(),
+        codec: if is_audio {
+            format!("{ext} · Stereo")
+        } else {
+            format!("{ext} · Hardware")
+        },
+        duration_secs: if is_audio { 245 } else { 720 },
+        resume_pct: 0.0,
+        watched: false,
+        kind,
+        resolution: if is_audio {
+            ext
+        } else {
+            format!("{ext} Local")
+        },
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum RepeatMode {
+    #[default]
+    Off,
+    One,
+    All,
+}
+
+impl RepeatMode {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Repeat: Off",
+            Self::One => "Repeat: One",
+            Self::All => "Repeat: All",
+        }
+    }
+
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Off => Self::All,
+            Self::All => Self::One,
+            Self::One => Self::Off,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct BookmarkItem {
+    pub label: String,
+    pub time_secs: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ControlBarProfile {
+    Minimal,
+    #[default]
+    Standard,
+    Pro,
+}
+
+impl ControlBarProfile {
+    pub const ALL: [Self; 3] = [Self::Minimal, Self::Standard, Self::Pro];
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Minimal => "Minimal",
+            Self::Standard => "Standard",
+            Self::Pro => "Pro",
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -55,41 +232,667 @@ pub trait PlaybackEngine {
     fn set_volume(&mut self, volume_pct: f64);
 }
 
+#[derive(Clone, PartialEq, Debug)]
+pub struct ShowPreset {
+    pub folder: String,
+    pub subtitle_delay_ms: i32,
+    pub audio_delay_ms: i32,
+    pub subtitle_font_px: u32,
+    pub subtitle_track: String,
+    pub audio_track: String,
+    pub playback_speed: f64,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct SettingsState {
+    // General
+    pub language: String,
+    pub confirm_dialogs: bool,
+    pub auto_updates: bool,
+    pub show_whats_new: bool,
+    pub single_instance: bool,
+    pub developer_mode: bool,
+    pub save_log: bool,
+    pub log_verbosity: String,
+    // Interface
+    pub interface_scale: String,
+    pub embedded_video: bool,
+    pub remember_window: bool,
+    pub always_on_top: bool,
+    pub auto_hide_controls: bool,
+    pub hide_delay_ms: u32,
+    pub show_keypress_osd: bool,
+    pub volume_bar_style: bool,
+    pub always_show_player_bar: bool,
+    pub high_contrast: bool,
+    // Privacy
+    pub save_recent_history: bool,
+    pub remember_playback_pos: bool,
+    pub history_ignore_regex: String,
+    pub fetch_metadata_online: bool,
+    pub scrobble_lastfm: bool,
+    // Controls
+    pub click_video_to_pause: bool,
+    pub scroll_wheel_action: String,
+    // Playback
+    pub resume_behavior: String,
+    pub start_paused: bool,
+    pub autoplay_next: bool,
+    pub replay_gain: String,
+    // Video
+    pub hw_accel: String,
+    pub deinterlace: String,
+    pub hdr_tonemap: bool,
+    pub snapshot_format: String,
+    // Audio
+    pub audio_output: String,
+    pub max_volume_pct: u32,
+    pub audio_normalize: bool,
+    pub time_stretch: bool,
+    pub preferred_audio_lang: String,
+    // Subtitles
+    pub auto_load_subs: bool,
+    pub preferred_sub_lang: String,
+    pub sub_encoding: String,
+    pub show_title_on_start: bool,
+    // Library
+    pub media_library_enabled: bool,
+    pub auto_scan_folders: bool,
+    pub show_hidden_files: bool,
+    pub double_click_folders: bool,
+    pub watched_folders: Vec<String>,
+    // Network
+    pub network_cache_ms: u32,
+    pub proxy_mode: String,
+    pub enable_lan_discovery: bool,
+    pub auto_match_epg: bool,
+    // Performance
+    pub decode_threads: String,
+    pub drop_late_frames: bool,
+    pub low_latency_stream: bool,
+    pub gpu_zero_copy: bool,
+    // Recording
+    pub record_dir: String,
+    pub record_format: String,
+    pub record_include_subs: bool,
+    // Extensions
+    pub ext_iptv: bool,
+    pub ext_radio_browser: bool,
+    pub ext_opensubtitles: bool,
+    pub ext_discord_rpc: bool,
+}
+
+impl Default for SettingsState {
+    fn default() -> Self {
+        Self {
+            language: "English (US)".to_string(),
+            confirm_dialogs: true,
+            auto_updates: true,
+            show_whats_new: true,
+            single_instance: true,
+            developer_mode: false,
+            save_log: false,
+            log_verbosity: "Errors and warnings".to_string(),
+            interface_scale: "100%".to_string(),
+            embedded_video: true,
+            remember_window: true,
+            always_on_top: false,
+            auto_hide_controls: true,
+            hide_delay_ms: 1200,
+            show_keypress_osd: true,
+            volume_bar_style: false,
+            always_show_player_bar: true,
+            high_contrast: false,
+            save_recent_history: true,
+            remember_playback_pos: true,
+            history_ignore_regex: String::new(),
+            fetch_metadata_online: true,
+            scrobble_lastfm: false,
+            click_video_to_pause: true,
+            scroll_wheel_action: "Volume".to_string(),
+            resume_behavior: "Ask".to_string(),
+            start_paused: false,
+            autoplay_next: true,
+            replay_gain: "Track".to_string(),
+            hw_accel: "Auto (VA-API / Metal / D3D11)".to_string(),
+            deinterlace: "Auto".to_string(),
+            hdr_tonemap: true,
+            snapshot_format: "PNG".to_string(),
+            audio_output: "Auto".to_string(),
+            max_volume_pct: 200,
+            audio_normalize: false,
+            time_stretch: true,
+            preferred_audio_lang: "English".to_string(),
+            auto_load_subs: true,
+            preferred_sub_lang: "English".to_string(),
+            sub_encoding: "UTF-8".to_string(),
+            show_title_on_start: true,
+            media_library_enabled: true,
+            auto_scan_folders: true,
+            show_hidden_files: false,
+            double_click_folders: false,
+            watched_folders: vec![
+                "~/Videos/Open Movies".to_string(),
+                "~/Music/FLAC Sessions".to_string(),
+                "~/Downloads".to_string(),
+            ],
+            network_cache_ms: 1000,
+            proxy_mode: "System".to_string(),
+            enable_lan_discovery: true,
+            auto_match_epg: true,
+            decode_threads: "Auto".to_string(),
+            drop_late_frames: true,
+            low_latency_stream: false,
+            gpu_zero_copy: true,
+            record_dir: "~/Videos/VLC Recordings".to_string(),
+            record_format: "MKV".to_string(),
+            record_include_subs: true,
+            ext_iptv: true,
+            ext_radio_browser: true,
+            ext_opensubtitles: true,
+            ext_discord_rpc: false,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PlaylistEntry {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub item_ids: Vec<&'static str>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PlayerControlId {
+    Prev,
+    Back10,
+    Play,
+    Fwd10,
+    Next,
+    Stop,
+    Shuffle,
+    Repeat,
+    Speed,
+    AbLoop,
+    Snapshot,
+    Bookmark,
+    Subtitles,
+    Effects,
+    Queue,
+    MiniPlayer,
+    Fullscreen,
+}
+
+impl PlayerControlId {
+    pub const PALETTE: [Self; 17] = [
+        Self::Prev,
+        Self::Back10,
+        Self::Play,
+        Self::Fwd10,
+        Self::Next,
+        Self::Stop,
+        Self::Shuffle,
+        Self::Repeat,
+        Self::Speed,
+        Self::AbLoop,
+        Self::Snapshot,
+        Self::Bookmark,
+        Self::Subtitles,
+        Self::Effects,
+        Self::Queue,
+        Self::MiniPlayer,
+        Self::Fullscreen,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Prev => "Previous",
+            Self::Back10 => "Back 10s",
+            Self::Play => "Play / Pause",
+            Self::Fwd10 => "Forward 10s",
+            Self::Next => "Next",
+            Self::Stop => "Stop",
+            Self::Shuffle => "Shuffle",
+            Self::Repeat => "Repeat",
+            Self::Speed => "Speed",
+            Self::AbLoop => "A-B Loop",
+            Self::Snapshot => "Snapshot",
+            Self::Bookmark => "Bookmark",
+            Self::Subtitles => "Subtitles",
+            Self::Effects => "Effects / EQ",
+            Self::Queue => "Play Queue",
+            Self::MiniPlayer => "Mini Player",
+            Self::Fullscreen => "Fullscreen",
+        }
+    }
+
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::Prev => "Prev",
+            Self::Back10 => "-10s",
+            Self::Play => "Play",
+            Self::Fwd10 => "+10s",
+            Self::Next => "Next",
+            Self::Stop => "Stop",
+            Self::Shuffle => "Shuf",
+            Self::Repeat => "Rep",
+            Self::Speed => "1.0x",
+            Self::AbLoop => "A-B",
+            Self::Snapshot => "Snap",
+            Self::Bookmark => "Mark",
+            Self::Subtitles => "Subs",
+            Self::Effects => "EQ",
+            Self::Queue => "Queue",
+            Self::MiniPlayer => "Mini",
+            Self::Fullscreen => "Full",
+        }
+    }
+
+    pub const fn category(self) -> ControlCategory {
+        match self {
+            Self::Prev
+            | Self::Back10
+            | Self::Play
+            | Self::Fwd10
+            | Self::Next
+            | Self::Stop
+            | Self::Shuffle
+            | Self::Repeat => ControlCategory::Transport,
+            Self::Speed | Self::AbLoop | Self::Snapshot | Self::Bookmark => {
+                ControlCategory::PlaybackAndTools
+            }
+            Self::Subtitles | Self::Effects | Self::Queue | Self::MiniPlayer | Self::Fullscreen => {
+                ControlCategory::PanelsAndView
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ControlCategory {
+    Transport,
+    PlaybackAndTools,
+    PanelsAndView,
+}
+
+impl ControlCategory {
+    pub const ALL: [Self; 3] = [Self::Transport, Self::PlaybackAndTools, Self::PanelsAndView];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Transport => "Transport",
+            Self::PlaybackAndTools => "Playback & Tools",
+            Self::PanelsAndView => "Panels & View",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PlayerProfile {
+    pub name: String,
+    pub left: Vec<PlayerControlId>,
+    pub right: Vec<PlayerControlId>,
+}
+
+pub fn default_player_profiles() -> Vec<PlayerProfile> {
+    use PlayerControlId::*;
+    vec![
+        PlayerProfile {
+            name: "Default".to_string(),
+            left: vec![Prev, Play, Next],
+            right: vec![Subtitles, Effects, Queue, MiniPlayer, Fullscreen],
+        },
+        PlayerProfile {
+            name: "Movies".to_string(),
+            left: vec![Back10, Play, Fwd10],
+            right: vec![Speed, Subtitles, Effects, Fullscreen],
+        },
+        PlayerProfile {
+            name: "Shows".to_string(),
+            left: vec![Prev, Back10, Play, Fwd10, Next],
+            right: vec![Subtitles, Queue, Fullscreen],
+        },
+        PlayerProfile {
+            name: "Music".to_string(),
+            left: vec![Shuffle, Prev, Play, Next, Repeat],
+            right: vec![Effects, Queue, MiniPlayer],
+        },
+        PlayerProfile {
+            name: "Work".to_string(),
+            left: vec![Back10, Play, Fwd10, Stop],
+            right: vec![Speed, AbLoop, Snapshot, Bookmark, Fullscreen],
+        },
+    ]
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DownloadStatus {
+    Downloading,
+    Paused,
+    Queued,
+    Completed,
+}
+
+impl DownloadStatus {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Downloading => "Downloading",
+            Self::Paused => "Paused",
+            Self::Queued => "Queued",
+            Self::Completed => "Completed",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct DownloadJob {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    pub format: String,
+    pub quality: String,
+    pub container: String,
+    pub size_label: String,
+    pub speed_label: String,
+    pub eta_label: String,
+    pub progress_pct: f64,
+    pub embed_subs: bool,
+    pub status: DownloadStatus,
+}
+
 #[derive(Clone, Copy)]
 pub struct PlayerState {
-    pub dark_mode: Signal<bool>,
+    pub theme_mode: Signal<ThemeMode>,
+    pub accent_preset: Signal<AccentPreset>,
+    pub layout_dir: Signal<LayoutDir>,
     pub sidebar_collapsed: Signal<bool>,
     pub active_section: Signal<NavSection>,
+    pub nav_history: Signal<Vec<NavSection>>,
+    pub nav_cursor: Signal<usize>,
+    pub command_open: Signal<bool>,
+    pub perf_hud_open: Signal<bool>,
+    pub control_bar_profile: Signal<ControlBarProfile>,
+    pub quick_open_notice: Signal<Option<String>>,
     pub queue_open: Signal<bool>,
+    pub queue_shuffle: Signal<bool>,
+    pub repeat_mode: Signal<RepeatMode>,
+    pub bookmarks: Signal<Vec<BookmarkItem>>,
     pub eq_open: Signal<bool>,
+    pub subtitles_open: Signal<bool>,
+    pub subtitle_track: Signal<String>,
+    pub subtitle_delay_ms: Signal<i32>,
+    pub subtitle_font_px: Signal<u32>,
+    pub audio_track: Signal<String>,
+    pub sleep_timer: Signal<String>,
     pub mini_player: Signal<bool>,
+    pub stage_mode: Signal<StageMode>,
+    pub aspect_mode: Signal<AspectMode>,
+    pub loop_a: Signal<Option<f64>>,
+    pub loop_b: Signal<Option<f64>>,
     pub is_playing: Signal<bool>,
     pub position_secs: Signal<f64>,
     pub volume_pct: Signal<f64>,
     pub playback_speed: Signal<f64>,
     pub eq_enabled: Signal<bool>,
+    pub eq_preset: Signal<EqPreset>,
+    pub eq_preamp_db: Signal<f64>,
+    pub video_effects: Signal<VideoEffectsState>,
+    pub spatializer: Signal<SpatializerState>,
     pub eq_bands: Signal<Vec<EqBand>>,
     pub active_index: Signal<usize>,
     pub library: Signal<Vec<MediaItem>>,
+    pub settings: Signal<SettingsState>,
+    pub show_presets: Signal<Vec<ShowPreset>>,
+    pub customize_open: Signal<bool>,
+    pub onboarding_open: Signal<bool>,
+    pub playlists: Signal<Vec<PlaylistEntry>>,
+    pub pinned_folders: Signal<Vec<String>>,
+    pub active_folder: Signal<String>,
+    pub stage_visible: Signal<bool>,
+    pub profiles: Signal<Vec<PlayerProfile>>,
+    pub active_profile_idx: Signal<usize>,
+    pub cone_menu_open: Signal<bool>,
+    pub context_menu_open: Signal<bool>,
+    pub hide_ui: Signal<bool>,
+    pub osd_message: Signal<Option<(String, String)>>,
+    pub resume_pill_dismissed: Signal<bool>,
+    pub mobile_more_open: Signal<bool>,
+    pub drag_active: Signal<bool>,
+    pub context_menu_pos: Signal<(f64, f64)>,
+    pub downloads: Signal<Vec<DownloadJob>>,
 }
 
 impl PlayerState {
     pub fn new() -> Self {
         Self {
-            dark_mode: Signal::new(true),
+            theme_mode: Signal::new(ThemeMode::Dark),
+            accent_preset: Signal::new(AccentPreset::VlcOrange),
+            layout_dir: Signal::new(LayoutDir::Ltr),
             sidebar_collapsed: Signal::new(false),
             active_section: Signal::new(NavSection::Home),
+            nav_history: Signal::new(vec![NavSection::Home]),
+            nav_cursor: Signal::new(0),
+            command_open: Signal::new(false),
+            perf_hud_open: Signal::new(false),
+            control_bar_profile: Signal::new(ControlBarProfile::Standard),
+            quick_open_notice: Signal::new(None),
             queue_open: Signal::new(false),
+            queue_shuffle: Signal::new(false),
+            repeat_mode: Signal::new(RepeatMode::Off),
+            bookmarks: Signal::new(vec![
+                BookmarkItem {
+                    label: "Opening Panorama".to_string(),
+                    time_secs: 45,
+                },
+                BookmarkItem {
+                    label: "Key Action Beat".to_string(),
+                    time_secs: 340,
+                },
+            ]),
             eq_open: Signal::new(false),
+            subtitles_open: Signal::new(false),
+            subtitle_track: Signal::new("en".to_string()),
+            subtitle_delay_ms: Signal::new(0),
+            subtitle_font_px: Signal::new(18),
+            audio_track: Signal::new("en-51".to_string()),
+            sleep_timer: Signal::new("Off".to_string()),
             mini_player: Signal::new(false),
+            stage_mode: Signal::new(StageMode::Embedded),
+            aspect_mode: Signal::new(AspectMode::Ratio16x9),
+            loop_a: Signal::new(None),
+            loop_b: Signal::new(None),
             is_playing: Signal::new(false),
             position_secs: Signal::new(142.0),
             volume_pct: Signal::new(100.0),
             playback_speed: Signal::new(1.0),
             eq_enabled: Signal::new(true),
+            eq_preset: Signal::new(EqPreset::Flat),
+            eq_preamp_db: Signal::new(0.0),
+            video_effects: Signal::new(VideoEffectsState::default()),
+            spatializer: Signal::new(SpatializerState::default()),
             eq_bands: Signal::new(default_eq_bands()),
             active_index: Signal::new(0),
             library: Signal::new(sample_library()),
+            settings: Signal::new(SettingsState::default()),
+            show_presets: Signal::new(vec![ShowPreset {
+                folder: "Blender Open Movies".to_string(),
+                subtitle_delay_ms: -150,
+                audio_delay_ms: 0,
+                subtitle_font_px: 20,
+                subtitle_track: "en".to_string(),
+                audio_track: "en-51".to_string(),
+                playback_speed: 1.0,
+            }]),
+            customize_open: Signal::new(false),
+            onboarding_open: Signal::new(false),
+            playlists: Signal::new(vec![
+                PlaylistEntry {
+                    id: "favorites".to_string(),
+                    name: "Favorites".to_string(),
+                    description: "Starred movies & hi-res audio sessions".to_string(),
+                    item_ids: vec!["sintel", "midnight-synth", "lofi-rain"],
+                },
+                PlaylistEntry {
+                    id: "4k-hdr".to_string(),
+                    name: "4K HDR Showcase".to_string(),
+                    description: "Reference open movies for color & surround checks".to_string(),
+                    item_ids: vec!["sintel", "tears-of-steel", "big-buck-bunny"],
+                },
+                PlaylistEntry {
+                    id: "late-night-flac".to_string(),
+                    name: "Late Night FLAC".to_string(),
+                    description: "Lossless 24-bit & 96kHz chill queue".to_string(),
+                    item_ids: vec!["midnight-synth", "lofi-rain", "acoustic-dawn"],
+                },
+            ]),
+            pinned_folders: Signal::new(vec![
+                "~/Videos/Open Movies".to_string(),
+                "~/Music/FLAC Sessions".to_string(),
+            ]),
+            active_folder: Signal::new("~/Videos/Open Movies".to_string()),
+            stage_visible: Signal::new(true),
+            profiles: Signal::new(default_player_profiles()),
+            active_profile_idx: Signal::new(0),
+            cone_menu_open: Signal::new(false),
+            context_menu_open: Signal::new(false),
+            hide_ui: Signal::new(false),
+            osd_message: Signal::new(None),
+            resume_pill_dismissed: Signal::new(false),
+            mobile_more_open: Signal::new(false),
+            downloads: Signal::new(vec![
+                DownloadJob {
+                    id: "dl-1".to_string(),
+                    title: "Sintel (4K HDR Remaster)".to_string(),
+                    url: "https://media.blender.org/sintel-4k-hdr.m3u8".to_string(),
+                    format: "Video + Audio".to_string(),
+                    quality: "2160p 4K".to_string(),
+                    container: "MKV".to_string(),
+                    size_label: "1.18 GB / 1.84 GB".to_string(),
+                    speed_label: "18.4 MB/s".to_string(),
+                    eta_label: "00:36".to_string(),
+                    progress_pct: 64.0,
+                    embed_subs: true,
+                    status: DownloadStatus::Downloading,
+                },
+                DownloadJob {
+                    id: "dl-2".to_string(),
+                    title: "Kuala Lumpur Rain — Live Lo-Fi Stream".to_string(),
+                    url: "https://youtu.be/kuala-lumpur-rain-flac".to_string(),
+                    format: "Audio Only".to_string(),
+                    quality: "FLAC 24-bit".to_string(),
+                    container: "FLAC".to_string(),
+                    size_label: "84.2 MB / 84.2 MB".to_string(),
+                    speed_label: "Done".to_string(),
+                    eta_label: "00:00".to_string(),
+                    progress_pct: 100.0,
+                    embed_subs: false,
+                    status: DownloadStatus::Completed,
+                },
+                DownloadJob {
+                    id: "dl-3".to_string(),
+                    title: "Cosmos Laundromat (Director's Cut)".to_string(),
+                    url: "https://vimeo.com/blender/cosmos-laundromat".to_string(),
+                    format: "Video + Audio".to_string(),
+                    quality: "1080p60".to_string(),
+                    container: "MP4".to_string(),
+                    size_label: "0 MB / 920 MB".to_string(),
+                    speed_label: "Waiting".to_string(),
+                    eta_label: "--:--".to_string(),
+                    progress_pct: 0.0,
+                    embed_subs: true,
+                    status: DownloadStatus::Queued,
+                },
+            ]),
+            drag_active: Signal::new(false),
+            context_menu_pos: Signal::new((160.0, 120.0)),
+        }
+    }
+
+    pub fn navigate_to(&mut self, section: NavSection) {
+        self.osd_message.set(None);
+        if (self.active_section)() == section {
+            return;
+        }
+        let cursor = (self.nav_cursor)();
+        let mut hist = self.nav_history.write();
+        hist.truncate(cursor + 1);
+        hist.push(section);
+        let new_cursor = hist.len() - 1;
+        drop(hist);
+        self.nav_cursor.set(new_cursor);
+        self.active_section.set(section);
+    }
+
+    pub fn ingest_local_files(&mut self, file_names: Vec<String>) -> usize {
+        let mut added_media = 0usize;
+        let mut loaded_sub: Option<String> = None;
+        for name in file_names.into_iter().filter(|n| !n.trim().is_empty()) {
+            match classify_local_file(&name) {
+                LocalFileAction::Subtitle(sub) => {
+                    self.subtitle_track.set(sub.clone());
+                    loaded_sub = Some(sub);
+                }
+                LocalFileAction::Media(item) => {
+                    self.library.write().insert(0, item);
+                    added_media += 1;
+                }
+            }
+        }
+        if added_media > 0 {
+            self.active_index.set(0);
+            self.position_secs.set(0.0);
+            self.is_playing.set(true);
+            self.stage_visible.set(true);
+            let title = self.current_item().title;
+            let msg = if added_media == 1 {
+                format!("Playing {title}")
+            } else {
+                format!("Added {added_media} files · Playing {title}")
+            };
+            self.show_osd("Media", msg);
+        } else if let Some(sub) = loaded_sub {
+            self.show_osd("Subtitles", format!("Loaded {sub}"));
+        }
+        added_media
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        (self.nav_cursor)() > 0
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        let cursor = (self.nav_cursor)();
+        cursor + 1 < self.nav_history.read().len()
+    }
+
+    pub fn go_back(&mut self) {
+        let cursor = (self.nav_cursor)();
+        if cursor > 0 {
+            let next_cursor = cursor - 1;
+            let section = self.nav_history.read()[next_cursor];
+            self.nav_cursor.set(next_cursor);
+            self.active_section.set(section);
+            self.osd_message.set(None);
+        }
+    }
+
+    pub fn go_forward(&mut self) {
+        let cursor = (self.nav_cursor)();
+        let len = self.nav_history.read().len();
+        if cursor + 1 < len {
+            let next_cursor = cursor + 1;
+            let section = self.nav_history.read()[next_cursor];
+            self.nav_cursor.set(next_cursor);
+            self.active_section.set(section);
+            self.osd_message.set(None);
+        }
+    }
+
+    pub fn show_osd(&mut self, key_label: &str, action_label: impl Into<String>) {
+        if self.settings.read().show_keypress_osd {
+            self.osd_message
+                .set(Some((key_label.to_string(), action_label.into())));
         }
     }
 
@@ -173,36 +976,126 @@ fn default_eq_bands() -> Vec<EqBand> {
 fn sample_library() -> Vec<MediaItem> {
     vec![
         MediaItem {
-            id: "sintel",
-            title: "Sintel (Open Movie)",
-            subtitle: "Blender Foundation · 4K HDR",
+            id: "sintel".to_string(),
+            title: "Sintel (Open Movie)".to_string(),
+            subtitle: "Blender Foundation · 4K HDR".to_string().to_string(),
+            artist_or_studio: "Blender Studio".to_string(),
+            codec: "AV1 · Opus 5.1".to_string(),
             duration_secs: 888,
+            resume_pct: 64.0,
+            watched: false,
             kind: MediaKind::Video,
-            resolution: "4K HDR",
+            resolution: "4K HDR".to_string(),
         },
         MediaItem {
-            id: "big-buck-bunny",
-            title: "Big Buck Bunny",
-            subtitle: "Blender Foundation · 60fps",
+            id: "big-buck-bunny".to_string(),
+            title: "Big Buck Bunny".to_string(),
+            subtitle: "Blender Foundation · 60fps".to_string().to_string(),
+            artist_or_studio: "Blender Studio".to_string(),
+            codec: "H.265 · AAC".to_string(),
             duration_secs: 596,
+            resume_pct: 28.0,
+            watched: false,
             kind: MediaKind::Video,
-            resolution: "1080p60",
+            resolution: "1080p60".to_string(),
         },
         MediaItem {
-            id: "tears-of-steel",
-            title: "Tears of Steel",
-            subtitle: "Sci-Fi Short · Surround 5.1",
+            id: "tears-of-steel".to_string(),
+            title: "Tears of Steel".to_string(),
+            subtitle: "Sci-Fi Short · Surround 5.1".to_string().to_string(),
+            artist_or_studio: "Mango Project".to_string(),
+            codec: "HEVC · AC3".to_string(),
             duration_secs: 734,
+            resume_pct: 100.0,
+            watched: true,
             kind: MediaKind::Video,
-            resolution: "4K",
+            resolution: "4K".to_string(),
         },
         MediaItem {
-            id: "midnight-synth",
-            title: "Midnight Analog",
-            subtitle: "Synthwave Sessions · FLAC",
+            id: "cosmos-laundromat".to_string(),
+            title: "Cosmos Laundromat".to_string(),
+            subtitle: "Blender Institute · 4K Dolby Vision"
+                .to_string()
+                .to_string(),
+            artist_or_studio: "Blender Studio".to_string(),
+            codec: "AV1 · Atmos 7.1".to_string(),
+            duration_secs: 730,
+            resume_pct: 42.0,
+            watched: false,
+            kind: MediaKind::Video,
+            resolution: "4K DV".to_string(),
+        },
+        MediaItem {
+            id: "spring-open-movie".to_string(),
+            title: "Spring (Open Movie)".to_string(),
+            subtitle: "Blender Studio · 4K 60fps".to_string().to_string(),
+            artist_or_studio: "Blender Studio".to_string(),
+            codec: "HEVC · Opus 5.1".to_string(),
+            duration_secs: 464,
+            resume_pct: 15.0,
+            watched: false,
+            kind: MediaKind::Video,
+            resolution: "4K60".to_string(),
+        },
+        MediaItem {
+            id: "midnight-synth".to_string(),
+            title: "Midnight Analog".to_string(),
+            subtitle: "Synthwave Sessions · FLAC".to_string().to_string(),
+            artist_or_studio: "Neon Tape Collective".to_string(),
+            codec: "FLAC 24-bit".to_string(),
             duration_secs: 248,
+            resume_pct: 0.0,
+            watched: false,
             kind: MediaKind::Audio,
-            resolution: "24-bit FLAC",
+            resolution: "24-bit FLAC".to_string(),
+        },
+        MediaItem {
+            id: "lofi-rain".to_string(),
+            title: "Kuala Lumpur Rain".to_string(),
+            subtitle: "Late Night Beats · Hi-Res".to_string().to_string(),
+            artist_or_studio: "Petaling Sound Lab".to_string(),
+            codec: "FLAC 96kHz".to_string(),
+            duration_secs: 214,
+            resume_pct: 0.0,
+            watched: false,
+            kind: MediaKind::Audio,
+            resolution: "96kHz FLAC".to_string(),
+        },
+        MediaItem {
+            id: "acoustic-dawn".to_string(),
+            title: "Acoustic Dawn".to_string(),
+            subtitle: "Unplugged Live · Opus".to_string().to_string(),
+            artist_or_studio: "Studio Session".to_string(),
+            codec: "Opus 256k".to_string(),
+            duration_secs: 302,
+            resume_pct: 0.0,
+            watched: false,
+            kind: MediaKind::Audio,
+            resolution: "Opus Hi-Fi".to_string(),
+        },
+        MediaItem {
+            id: "tokyo-tape".to_string(),
+            title: "Tokyo Midnight Tape".to_string(),
+            subtitle: "Analog Cassette · FLAC".to_string().to_string(),
+            artist_or_studio: "Shibuya Lo-Fi Lab".to_string(),
+            codec: "FLAC 24-bit".to_string(),
+            duration_secs: 268,
+            resume_pct: 0.0,
+            watched: false,
+            kind: MediaKind::Audio,
+            resolution: "24-bit FLAC".to_string(),
+        },
+        MediaItem {
+            id: "analog-horizon".to_string(),
+            title: "Analog Horizon".to_string(),
+            subtitle: "Ambient Modular · Hi-Res".to_string().to_string(),
+            artist_or_studio: "Nordic Modular".to_string(),
+            codec: "FLAC 96kHz".to_string(),
+            duration_secs: 344,
+            resume_pct: 0.0,
+            watched: false,
+            kind: MediaKind::Audio,
+            resolution: "96kHz FLAC".to_string(),
         },
     ]
 }
