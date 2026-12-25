@@ -127,7 +127,7 @@ pub fn SubtitlesPanel() -> Element {
                                             class: "vlc-sub-load-btn",
                                             r#type: "button",
                                             title: "Load external .srt, .vtt, or .ass subtitle file",
-                                            onclick: move |_| crate::components::topbar::open_native_media_dialog(state),
+                                            onclick: move |_| crate::components::topbar::open_native_media_dialog(state, engine),
                                             FolderOpen { size: "13px" }
                                             span { "Load .SRT" }
                                         }
@@ -144,11 +144,8 @@ pub fn SubtitlesPanel() -> Element {
                                                 r#type: "file",
                                                 accept: ".srt,.vtt,.ass,.ssa",
                                                 onchange: move |evt| {
-                                                    let files: Vec<String> = evt.files().into_iter().map(|f| f.name()).collect();
-                                                    if let (Some(eng), Some(first)) = (engine, files.first()) {
-                                                        eng.add_subtitle_file(&PathBuf::from(first));
-                                                    }
-                                                    state.ingest_local_files(files);
+                                                    let paths: Vec<PathBuf> = evt.files().into_iter().map(|f| f.path()).collect();
+                                                    crate::state::open_and_play_paths(state, engine, paths);
                                                 },
                                             }
                                             FolderOpen { size: "13px" }
