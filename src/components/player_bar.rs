@@ -413,7 +413,7 @@ pub fn PlayerBar() -> Element {
                     button {
                         class: "vlc-icon-btn vlc-vol-mute-btn",
                         r#type: "button",
-                        aria_label: if vol <= 0.1 { "Unmute" } else { "Mute" },
+                        aria_label: "Mute toggle",
                         title: if vol <= 0.1 { "Unmute (M)" } else { "Mute (M)" },
                         onclick: move |_| {
                             let next = if (state.volume_pct)() > 0.1 {
