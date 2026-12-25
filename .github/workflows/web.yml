@@ -7,6 +7,7 @@ on:
       - src/**
       - assets/**
       - Dioxus.toml
+      - index.html
       - Cargo.toml
       - Cargo.lock
       - .github/workflows/web.yml
@@ -18,14 +19,40 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+env:
+  DIOXUS_REV: d2a18ae3dc7a4cf51ed684e074e38590a46334ee
+
 jobs:
   build:
     if: github.event.pull_request.draft != true
-    uses: DioxusLabs/dioxus-ci/.github/workflows/web-build.yml@v0.1.0
-    with:
-      working-directory: .
-      ssg: false
-      features: web
-      base-path: ${{ github.event.repository.name }}
-      dx-cli-version: 0.7.9
-      toolchain: 1.98.1
+    name: Web Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          targets: x86_64-unknown-linux-gnu,wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: dx-web-release
+          cache-all-crates: "true"
+          cache-on-failure: "true"
+          cache-directories: target/dx
+      - name: Cache dioxus-cli (matching Dioxus 0.8 rev)
+        id: cache-dx
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/dx
+            ~/.local/share/dioxus
+            ~/.cache/dioxus
+          key: ${{ runner.os }}-dx-cli-${{ env.DIOXUS_REV }}-v1
+      - name: Install matching dioxus-cli
+        if: steps.cache-dx.outputs.cache-hit != 'true'
+        run: |
+          cargo install --git https://github.com/DioxusLabs/dioxus \
+            --rev "${DIOXUS_REV}" \
+            dioxus-cli --locked
+      - name: Build web bundle
+        run: dx bundle --platform web --release --features web

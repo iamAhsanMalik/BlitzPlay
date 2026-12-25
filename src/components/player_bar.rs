@@ -3,6 +3,8 @@ use crate::state::{
     format_time, use_player_state, BookmarkItem, PlaybackEngine, PlayerControlId, StageMode,
 };
 use dioxus::prelude::*;
+use dioxus_blitzplay::core::AbLoop;
+use dioxus_blitzplay::PlayerContext;
 use dioxus_icons::lucide::{
     Bookmark, Camera, Captions, FastForward, Gauge, ListVideo, Maximize2, Minimize2, Pause, Play,
     Repeat, Rewind, Shuffle, SkipBack, SkipForward, SlidersHorizontal, Square, Volume2, VolumeX,
@@ -12,6 +14,7 @@ use dioxus_icons::lucide::{
 #[component]
 pub fn PlayerBar() -> Element {
     let mut state = use_player_state();
+    let engine = try_use_context::<PlayerContext>();
     let mut vol_scrubbing = use_signal(|| false);
     let mut seek_scrubbing = use_signal(|| false);
     let mut seek_bar_width = use_signal(|| 420.0_f64);
@@ -51,6 +54,9 @@ pub fn PlayerBar() -> Element {
                         let prev = if cur == 0 { total_items.saturating_sub(1) } else { cur - 1 };
                         state.active_index.set(prev);
                         state.position_secs.set(0.0);
+                        if let Some(eng) = engine {
+                            eng.play_prev();
+                        }
                     },
                     SkipBack { size: "15px" }
                 }
@@ -61,7 +67,13 @@ pub fn PlayerBar() -> Element {
                     r#type: "button",
                     aria_label: "Backward 10 seconds",
                     title: "Back 10s",
-                    onclick: move |_| state.seek((state.position_secs)() - 10.0),
+                    onclick: move |_| {
+                        let target = ((state.position_secs)() - 10.0).max(0.0);
+                        state.seek(target);
+                        if let Some(eng) = engine {
+                            eng.seek(target);
+                        }
+                    },
                     Rewind { size: "14px" }
                 }
             },
@@ -70,7 +82,12 @@ pub fn PlayerBar() -> Element {
                     class: "vlc-play-btn",
                     r#type: "button",
                     aria_label: if playing { "Pause" } else { "Play" },
-                    onclick: move |_| state.toggle_play(),
+                    onclick: move |_| {
+                        state.toggle_play();
+                        if let Some(eng) = engine {
+                            eng.toggle_play();
+                        }
+                    },
                     if playing { Pause { size: "15px" } } else { Play { size: "15px" } }
                 }
             },
@@ -80,7 +97,13 @@ pub fn PlayerBar() -> Element {
                     r#type: "button",
                     aria_label: "Forward 10 seconds",
                     title: "Forward 10s",
-                    onclick: move |_| state.seek((state.position_secs)() + 10.0),
+                    onclick: move |_| {
+                        let target = ((state.position_secs)() + 10.0).min(dur);
+                        state.seek(target);
+                        if let Some(eng) = engine {
+                            eng.seek(target);
+                        }
+                    },
                     FastForward { size: "14px" }
                 }
             },
@@ -93,6 +116,9 @@ pub fn PlayerBar() -> Element {
                         let next = ((state.active_index)() + 1) % total_items.max(1);
                         state.active_index.set(next);
                         state.position_secs.set(0.0);
+                        if let Some(eng) = engine {
+                            eng.play_next();
+                        }
                     },
                     SkipForward { size: "15px" }
                 }
@@ -105,6 +131,9 @@ pub fn PlayerBar() -> Element {
                     onclick: move |_| {
                         state.is_playing.set(false);
                         state.position_secs.set(0.0);
+                        if let Some(eng) = engine {
+                            eng.stop();
+                        }
                     },
                     Square { size: "13px" }
                 }
@@ -127,6 +156,9 @@ pub fn PlayerBar() -> Element {
                     onclick: move |_| {
                         let next = (state.repeat_mode)().next();
                         state.repeat_mode.set(next);
+                        if let Some(eng) = engine {
+                            eng.cycle_repeat();
+                        }
                     },
                     Repeat { size: "14px" }
                 }
@@ -140,6 +172,9 @@ pub fn PlayerBar() -> Element {
                         let cur = (state.playback_speed)();
                         let next = if cur < 1.2 { 1.25 } else if cur < 1.45 { 1.5 } else if cur < 1.9 { 2.0 } else { 1.0 };
                         state.playback_speed.set(next);
+                        if let Some(eng) = engine {
+                            eng.set_speed(next);
+                        }
                     },
                     Gauge { size: "12px" }
                     span { "{(state.playback_speed)():.2}x" }
@@ -158,6 +193,12 @@ pub fn PlayerBar() -> Element {
                         } else {
                             state.loop_a.set(None);
                             state.loop_b.set(None);
+                        }
+                        if let Some(eng) = engine {
+                            eng.set_ab_loop(AbLoop {
+                                a_secs: (state.loop_a)(),
+                                b_secs: (state.loop_b)(),
+                            });
                         }
                     },
                     "A-B"
@@ -307,13 +348,21 @@ pub fn PlayerBar() -> Element {
                         seek_scrubbing.set(true);
                         let w = (seek_bar_width)().max(1.0);
                         let ratio = (evt.element_coordinates().x / w).clamp(0.0, 1.0);
-                        state.seek(ratio * dur);
+                        let target = ratio * dur;
+                        state.seek(target);
+                        if let Some(eng) = engine {
+                            eng.seek(target);
+                        }
                     },
                     onmousemove: move |evt| {
                         if (seek_scrubbing)() {
                             let w = (seek_bar_width)().max(1.0);
                             let ratio = (evt.element_coordinates().x / w).clamp(0.0, 1.0);
-                            state.seek(ratio * dur);
+                            let target = ratio * dur;
+                            state.seek(target);
+                            if let Some(eng) = engine {
+                                eng.seek(target);
+                            }
                         }
                     },
                     onmouseup: move |_| seek_scrubbing.set(false),
@@ -345,6 +394,9 @@ pub fn PlayerBar() -> Element {
                         oninput: move |evt| {
                             if let Ok(v) = evt.value().parse::<f64>() {
                                 state.seek(v);
+                                if let Some(eng) = engine {
+                                    eng.seek(v);
+                                }
                             }
                         },
                     }
@@ -362,10 +414,10 @@ pub fn PlayerBar() -> Element {
                         r#type: "button",
                         aria_label: "Mute toggle",
                         onclick: move |_| {
-                            if (state.volume_pct)() > 0.0 {
-                                state.set_volume(0.0);
-                            } else {
-                                state.set_volume(100.0);
+                            let next = if (state.volume_pct)() > 0.0 { 0.0 } else { 100.0 };
+                            state.set_volume(next);
+                            if let Some(eng) = engine {
+                                eng.set_volume(next);
                             }
                         },
                         if vol <= 0.1 { VolumeX { size: "14px" } } else { Volume2 { size: "14px" } }
@@ -376,12 +428,20 @@ pub fn PlayerBar() -> Element {
                         onmousedown: move |evt| {
                             vol_scrubbing.set(true);
                             let ratio = (evt.element_coordinates().x / 88.0).clamp(0.0, 1.0);
-                            state.set_volume((ratio * max_vol).round());
+                            let next = (ratio * max_vol).round();
+                            state.set_volume(next);
+                            if let Some(eng) = engine {
+                                eng.set_volume(next);
+                            }
                         },
                         onmousemove: move |evt| {
                             if (vol_scrubbing)() {
                                 let ratio = (evt.element_coordinates().x / 88.0).clamp(0.0, 1.0);
-                                state.set_volume((ratio * max_vol).round());
+                                let next = (ratio * max_vol).round();
+                                state.set_volume(next);
+                                if let Some(eng) = engine {
+                                    eng.set_volume(next);
+                                }
                             }
                         },
                         onmouseup: move |_| vol_scrubbing.set(false),
@@ -398,6 +458,9 @@ pub fn PlayerBar() -> Element {
                             oninput: move |evt| {
                                 if let Ok(v) = evt.value().parse::<f64>() {
                                     state.set_volume(v);
+                                    if let Some(eng) = engine {
+                                        eng.set_volume(v);
+                                    }
                                 }
                             },
                         }
