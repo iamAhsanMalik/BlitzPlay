@@ -1,14 +1,8 @@
 [application]
 name = "vlc-ui"
-default_platform = "web"
 
 [web.app]
-title = "VLC"
-base_path = "vlc-ui"
-
-[web.watcher]
-reload_html = true
-watch_path = ["src", "assets"]
+title = "VLC UI — Dioxus UI Showcase"
 
 # Native desktop bundler configuration (dx bundle / tauri-bundler)
 # Produces modern open-source installers: NSIS (.exe) / MSI on Windows,
