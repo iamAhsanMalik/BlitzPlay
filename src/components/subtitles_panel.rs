@@ -1,23 +1,26 @@
 use crate::state::use_player_state;
 use dioxus::prelude::*;
+use dioxus_blitzplay::PlayerContext;
 use dioxus_components::badge::{Badge, BadgeVariant};
 use dioxus_components::slider::Slider;
 use dioxus_components::tabs::{TabContent, TabList, TabTrigger, Tabs};
 use dioxus_icons::lucide::{Check, Download, FolderOpen, RotateCcw, Search, X};
+#[cfg(not(all(feature = "native", not(feature = "desktop"))))]
+use std::path::PathBuf;
 
 pub const SUBTITLE_TRACKS: [(&str, &str, &str, bool); 12] = [
     ("off", "OFF", "Disabled (No Subtitles)", false),
     ("en", "EN", "English (SDH)", false),
-    ("ur", "UR", "اردو · Urdu", true),
-    ("ar", "AR", "العربية · Arabic", true),
+    ("ur", "UR", "Urdu (Nastaliq / RTL)", true),
+    ("ar", "AR", "Arabic (RTL)", true),
     ("ms", "MS", "Bahasa Melayu", false),
-    ("es", "ES", "Español", false),
-    ("fr", "FR", "Français", false),
-    ("de", "DE", "Deutsch", false),
-    ("hi", "HI", "हिन्दी · Hindi", false),
-    ("ja", "JA", "日本語 · Japanese", false),
-    ("ko", "KO", "한국어 · Korean", false),
-    ("zh", "ZH", "中文 · Chinese (Simplified)", false),
+    ("es", "ES", "Spanish (Espanol)", false),
+    ("fr", "FR", "French (Francais)", false),
+    ("de", "DE", "German (Deutsch)", false),
+    ("hi", "HI", "Hindi", false),
+    ("ja", "JA", "Japanese", false),
+    ("ko", "KO", "Korean", false),
+    ("zh", "ZH", "Chinese (Simplified)", false),
 ];
 
 pub const AUDIO_TRACKS: [(&str, &str); 3] = [
@@ -31,6 +34,7 @@ pub const SLEEP_OPTIONS: [&str; 5] = ["Off", "15 min", "30 min", "60 min", "End 
 #[component]
 pub fn SubtitlesPanel() -> Element {
     let mut state = use_player_state();
+    let engine = try_use_context::<PlayerContext>();
     if !(state.subtitles_open)() {
         return rsx! {};
     }
@@ -84,7 +88,7 @@ pub fn SubtitlesPanel() -> Element {
             class: "vlc-eq-popover vlc-sub-panel",
             "data-testid": "subtitles-panel",
             aria_label: "Subtitles, Audio Tracks, and Playback Speed",
-            div { class: "vlc-eq-row",
+            div { class: "vlc-eq-row vlc-popover-head",
                 strong { "Subtitles & Audio" }
                 button {
                     class: "vlc-icon-btn",
@@ -141,6 +145,9 @@ pub fn SubtitlesPanel() -> Element {
                                                 accept: ".srt,.vtt,.ass,.ssa",
                                                 onchange: move |evt| {
                                                     let files: Vec<String> = evt.files().into_iter().map(|f| f.name()).collect();
+                                                    if let (Some(eng), Some(first)) = (engine, files.first()) {
+                                                        eng.add_subtitle_file(&PathBuf::from(first));
+                                                    }
                                                     state.ingest_local_files(files);
                                                 },
                                             }
@@ -161,12 +168,17 @@ pub fn SubtitlesPanel() -> Element {
                                     Check { size: "13px" }
                                 }
                             }
-                            for (id, code, label, rtl) in filtered_tracks {
+                            for (idx, (id, code, label, rtl)) in filtered_tracks.into_iter().enumerate() {
                                 button {
                                     key: "sub-{id}",
                                     r#type: "button",
                                     class: if active_sub == id { "vlc-sub-track-row vlc-sub-track-active" } else { "vlc-sub-track-row" },
-                                    onclick: move |_| state.subtitle_track.set(id.to_string()),
+                                    onclick: move |_| {
+                                        state.subtitle_track.set(id.to_string());
+                                        if let Some(eng) = engine {
+                                            eng.select_subtitle_track(if id == "off" { None } else { Some(idx as i64) });
+                                        }
+                                    },
                                     span { class: "vlc-sub-code vlc-mono", "{code}" }
                                     span { class: "vlc-sub-name", "{label}" }
                                     if rtl {
@@ -203,7 +215,7 @@ pub fn SubtitlesPanel() -> Element {
                             }
                         }
 
-                        // Borderless Subtitle Sync section with equal-width 3-button bar
+                        // Borderless Subtitle Sync section with full-width slider & 3-button bar
                         div { class: "vlc-sub-section",
                             div { class: "vlc-eq-row",
                                 span { class: "vlc-sub-section-title", "Subtitle Sync" }
@@ -211,14 +223,22 @@ pub fn SubtitlesPanel() -> Element {
                                     "{delay_ms:+} ms"
                                 }
                             }
-                            Slider {
-                                label: "Subtitle delay milliseconds",
-                                horizontal: true,
-                                min: -5000.0,
-                                max: 5000.0,
-                                step: 50.0,
-                                default_value: delay_ms as f64,
-                                on_value_change: move |v: f64| state.subtitle_delay_ms.set(v as i32),
+                            div { class: "vlc-sub-slider-wrap",
+                                Slider {
+                                    label: "Subtitle delay milliseconds",
+                                    horizontal: true,
+                                    min: -5000.0,
+                                    max: 5000.0,
+                                    step: 50.0,
+                                    default_value: delay_ms as f64,
+                                    on_value_change: move |v: f64| {
+                                        let ms = v as i32;
+                                        state.subtitle_delay_ms.set(ms);
+                                        if let Some(eng) = engine {
+                                            eng.set_subtitle_delay_ms(ms);
+                                        }
+                                    },
+                                }
                             }
                             div { class: "vlc-sub-sync-bar",
                                 button {
@@ -227,13 +247,21 @@ pub fn SubtitlesPanel() -> Element {
                                     onclick: move |_| {
                                         let next = ((state.subtitle_delay_ms)() - 50).max(-5000);
                                         state.subtitle_delay_ms.set(next);
+                                        if let Some(eng) = engine {
+                                            eng.set_subtitle_delay_ms(next);
+                                        }
                                     },
                                     "-50ms"
                                 }
                                 button {
                                     class: "vlc-sub-sync-btn",
                                     r#type: "button",
-                                    onclick: move |_| state.subtitle_delay_ms.set(0),
+                                    onclick: move |_| {
+                                        state.subtitle_delay_ms.set(0);
+                                        if let Some(eng) = engine {
+                                            eng.set_subtitle_delay_ms(0);
+                                        }
+                                    },
                                     RotateCcw { size: "12px" }
                                     span { "Reset" }
                                 }
@@ -243,6 +271,9 @@ pub fn SubtitlesPanel() -> Element {
                                     onclick: move |_| {
                                         let next = ((state.subtitle_delay_ms)() + 50).min(5000);
                                         state.subtitle_delay_ms.set(next);
+                                        if let Some(eng) = engine {
+                                            eng.set_subtitle_delay_ms(next);
+                                        }
                                     },
                                     "+50ms"
                                 }
@@ -268,7 +299,12 @@ pub fn SubtitlesPanel() -> Element {
                                     button {
                                         class: "vlc-mini-btn",
                                         r#type: "button",
-                                        onclick: move |_| state.subtitle_track.set("en".to_string()),
+                                        onclick: move |_| {
+                                            state.subtitle_track.set("en".to_string());
+                                            if let Some(eng) = engine {
+                                                eng.select_subtitle_track(Some(1));
+                                            }
+                                        },
                                         Download { size: "12px" }
                                         span { "Apply" }
                                     }
@@ -281,12 +317,17 @@ pub fn SubtitlesPanel() -> Element {
                 TabContent { value: "audio".to_string(), index: 1usize,
                     div { class: "vlc-fx-body",
                         span { class: "vlc-settings-label", "Audio Track" }
-                        for (id, label) in AUDIO_TRACKS {
+                        for (idx, (id, label)) in AUDIO_TRACKS.into_iter().enumerate() {
                             button {
                                 key: "aud-{id}",
                                 r#type: "button",
                                 class: if active_audio == id { "vlc-track-row vlc-queue-item-active" } else { "vlc-track-row" },
-                                onclick: move |_| state.audio_track.set(id.to_string()),
+                                onclick: move |_| {
+                                    state.audio_track.set(id.to_string());
+                                    if let Some(eng) = engine {
+                                        eng.select_audio_track(Some((idx + 1) as i64));
+                                    }
+                                },
                                 span { "{label}" }
                                 if active_audio == id {
                                     Badge { variant: BadgeVariant::Primary, "Active" }
@@ -301,7 +342,12 @@ pub fn SubtitlesPanel() -> Element {
                                     key: "sp-{sp}",
                                     r#type: "button",
                                     class: if (speed - sp).abs() < 0.01 { "vlc-chip vlc-chip-active" } else { "vlc-chip" },
-                                    onclick: move |_| state.playback_speed.set(sp),
+                                    onclick: move |_| {
+                                        state.playback_speed.set(sp);
+                                        if let Some(eng) = engine {
+                                            eng.set_speed(sp);
+                                        }
+                                    },
                                     "{sp:.2}x"
                                 }
                             }

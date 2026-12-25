@@ -1,15 +1,17 @@
 use crate::state::{use_player_state, MediaKind, NavSection, PlaybackEngine};
 use dioxus::prelude::*;
+use dioxus_blitzplay::PlayerContext;
 use dioxus_components::command::{
     Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList,
 };
 use dioxus_icons::lucide::{
-    Download, Film, Music, Play, Radio, Settings, SlidersHorizontal, Wrench, X,
+    Download, Film, Music, Play, Radio, Search, Settings, SlidersHorizontal, Wrench, X,
 };
 
 #[component]
 pub fn CommandPalette() -> Element {
     let mut state = use_player_state();
+    let engine = try_use_context::<PlayerContext>();
     if !(state.command_open)() {
         return rsx! {};
     }
@@ -25,7 +27,10 @@ pub fn CommandPalette() -> Element {
                 class: "vlc-command-modal",
                 "data-testid": "command-palette",
                 onclick: move |evt| evt.stop_propagation(),
-                div { class: "vlc-eq-row", style: "margin-bottom: 8px;",
+                div { class: "vlc-sheet-grabber-wrap vlc-cone-sheet-chrome",
+                    div { class: "vlc-sheet-grabber" }
+                }
+                div { class: "vlc-eq-row", style: "margin-bottom: 10px;",
                     strong { "Quick Search & Commands" }
                     button {
                         class: "vlc-icon-btn",
@@ -36,7 +41,13 @@ pub fn CommandPalette() -> Element {
                     }
                 }
                 Command {
-                    CommandInput { placeholder: "Search videos, music, or jump to commands..." }
+                    div { class: "vlc-cmd-search-bar",
+                        span { class: "vlc-cmd-search-icon",
+                            Search { size: "15px" }
+                        }
+                        CommandInput { placeholder: "Search videos, music, streams, or commands..." }
+                        span { class: "vlc-cmd-esc-hint vlc-mono", "ESC" }
+                    }
                     CommandList {
                         CommandEmpty { "No matching media or command." }
                         CommandGroup {
@@ -53,6 +64,10 @@ pub fn CommandPalette() -> Element {
                                                 state.active_index.set(idx);
                                                 state.position_secs.set(0.0);
                                                 state.is_playing.set(true);
+                                                state.stage_visible.set(true);
+                                                if let Some(eng) = engine {
+                                                    eng.play();
+                                                }
                                                 state.command_open.set(false);
                                             },
                                             div { class: "vlc-cmd-row",
@@ -76,6 +91,9 @@ pub fn CommandPalette() -> Element {
                                 value: "toggle play pause".to_string(),
                                 on_select: move |_| {
                                     state.toggle_play();
+                                    if let Some(eng) = engine {
+                                        eng.toggle_play();
+                                    }
                                     state.command_open.set(false);
                                 },
                                 div { class: "vlc-cmd-row",

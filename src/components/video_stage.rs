@@ -3,7 +3,7 @@ use crate::state::{
     StageMode,
 };
 use dioxus::prelude::*;
-use dioxus_blitzplay::core::AspectMode as EngineAspectMode;
+use dioxus_blitzplay::core::{AbLoop, AspectMode as EngineAspectMode};
 use dioxus_blitzplay::{Player, PlayerContext};
 use dioxus_components::badge::{Badge, BadgeVariant};
 use dioxus_icons::lucide::{Download, Maximize2, Minimize2, Pause, Play, Repeat, X};
@@ -149,16 +149,20 @@ pub fn VideoStage() -> Element {
                                     DownloadJob {
                                         id,
                                         title: format!("{} ({})", cur.title, cur.resolution),
-                                        url: format!("vlc://stream/{}", cur.id),
+                                        url: format!("blitzplay://media/{}", cur.id),
                                         format: "Video + Audio".to_string(),
                                         quality: cur.resolution.to_string(),
                                         container: "MKV".to_string(),
-                                        size_label: "0 MB / 1.12 GB".to_string(),
+                                        size_label: "56 MB / 1.12 GB".to_string(),
                                         speed_label: "16.0 MB/s".to_string(),
                                         eta_label: "01:08".to_string(),
                                         progress_pct: 5.0,
                                         embed_subs: true,
                                         status: DownloadStatus::Downloading,
+                                        segments: 8,
+                                        resumable: true,
+                                        category: "Video".to_string(),
+                                        added_at: "Just now".to_string(),
                                     },
                                 );
                                 state.show_osd("Download", format!("Queued {}", cur.title));
@@ -301,16 +305,18 @@ pub fn VideoStage() -> Element {
                                 "data-testid": "ab-loop-btn",
                                 onclick: move |evt| {
                                     evt.stop_propagation();
-                                    match (loop_a, loop_b) {
-                                        (None, _) => state.loop_a.set(Some(pos)),
-                                        (Some(a), None) => {
-                                            let b = (pos.max(a + 5.0)).min(dur);
-                                            state.loop_b.set(Some(b));
-                                        }
-                                        (Some(_), Some(_)) => {
-                                            state.loop_a.set(None);
-                                            state.loop_b.set(None);
-                                        }
+                                    let (next_a, next_b) = match (loop_a, loop_b) {
+                                        (None, _) => (Some(pos), None),
+                                        (Some(a), None) => (Some(a), Some((pos.max(a + 5.0)).min(dur))),
+                                        (Some(_), Some(_)) => (None, None),
+                                    };
+                                    state.loop_a.set(next_a);
+                                    state.loop_b.set(next_b);
+                                    if let Some(eng) = engine {
+                                        eng.set_ab_loop(AbLoop {
+                                            a_secs: next_a,
+                                            b_secs: next_b,
+                                        });
                                     }
                                 },
                                 Repeat { size: "12px" }

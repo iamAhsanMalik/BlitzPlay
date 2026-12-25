@@ -48,7 +48,7 @@ impl SettingsCategory {
             Self::General => "Appearance, language, startup dialogs, and diagnostic logging.",
             Self::Interface => "Window behavior, player bar, volume style, and high-contrast mode.",
             Self::Privacy => "Playback history, resume position memory, and network metadata.",
-            Self::Controls => "Mouse interactions and full VLC keyboard shortcut map.",
+            Self::Controls => "Mouse interactions and full BlitzPlay keyboard shortcut map.",
             Self::Playback => "Resume behavior, autoplay, ReplayGain, and per-show folder presets.",
             Self::Video => "Hardware decoding, deinterlacing, HDR tone mapping, and snapshots.",
             Self::Audio => "Output device, 200% volume boost cap, normalization, and language.",
@@ -410,7 +410,7 @@ pub fn SettingsView() -> Element {
                                 SettingLabel {
                                     id: "gen-accent",
                                     title: "Accent color",
-                                    info: "Select any of VLC's 9 exact accent swatches. Volume cone keeps VLC's loudness gradient.",
+                                    info: "Select any of BlitzPlay's 9 accent swatches. Volume meter keeps a loudness gradient.",
                                     active_info,
                                 }
                                 div { class: "vlc-swatch-row",
@@ -454,7 +454,7 @@ pub fn SettingsView() -> Element {
                                 SettingLabel {
                                     id: "gen-updates",
                                     title: "Check for updates automatically",
-                                    info: "Silently check for new VLC UI releases at launch.",
+                                    info: "Silently check for new BlitzPlay releases at launch.",
                                     active_info,
                                 }
                                 JuxToggle {
@@ -578,7 +578,7 @@ pub fn SettingsView() -> Element {
                                 SettingLabel {
                                     id: "int-volshape",
                                     title: "Volume slider style",
-                                    info: "Switch between VLC's signature Cone wedge and a flat classic Bar slider.",
+                                    info: "Switch between the tapered Cone wedge and a flat classic Bar volume slider.",
                                     active_info,
                                 }
                                 div { class: "vlc-set-control",
@@ -851,7 +851,7 @@ pub fn SettingsView() -> Element {
                         }
 
                         section { class: "vlc-set-group",
-                            h3 { class: "vlc-set-group-title", "Active VLC Keyboard Shortcuts" }
+                            h3 { class: "vlc-set-group-title", "Active BlitzPlay Keyboard Shortcuts" }
                             div { class: "vlc-shortcut-table",
                                 for (keys, action, scope) in shortcuts {
                                     div { key: "sc-{keys}", class: "vlc-shortcut-row",
@@ -1084,7 +1084,7 @@ pub fn SettingsView() -> Element {
                                 SettingLabel {
                                     id: "aud-max",
                                     title: "Maximum volume boost",
-                                    info: "VLC supports up to 200% software amplification on quiet sources.",
+                                    info: "BlitzPlay supports up to 200% software amplification on quiet sources.",
                                     active_info,
                                 }
                                 div { class: "vlc-set-control",

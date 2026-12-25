@@ -16,6 +16,8 @@ use crate::components::{
     video_stage::VideoStage,
 };
 use crate::state::{format_time, NavSection, PlaybackEngine, PlayerState, StageMode};
+#[cfg(target_arch = "wasm32")]
+use crate::state::{DownloadStatus, RepeatMode};
 use dioxus::html::HasFileData;
 use dioxus::prelude::*;
 use dioxus_blitzplay::core::MediaSource;
@@ -63,6 +65,7 @@ pub fn App() -> Element {
         document::Stylesheet { href: dioxus_components::THEME }
         document::Stylesheet { href: asset!("/assets/vlc.css") }
         document::Stylesheet { href: asset!("/assets/blitz-compat.css") }
+        document::Stylesheet { href: asset!("/assets/polish.css") }
         Player::Root { class: "vlc-engine-root",
             AppShell {}
         }
@@ -73,6 +76,71 @@ pub fn App() -> Element {
 fn AppShell() -> Element {
     let mut state = use_context_provider(PlayerState::new);
     let engine = use_player();
+
+    // Sync real engine telemetry on native mpv builds into UI state
+    use_effect(move || {
+        let eng_state = (engine.state)();
+        if eng_state.position_secs > 0.0 {
+            state.position_secs.set(eng_state.position_secs);
+        }
+    });
+
+    // Smooth playback timer (honoring playback_speed, A-B loop, RepeatMode) + active download progress tick on Web/WASM
+    #[cfg(target_arch = "wasm32")]
+    use_future(move || async move {
+        loop {
+            gloo_timers::future::TimeoutFuture::new(500).await;
+            if (state.is_playing)() {
+                let dur = f64::from(state.current_item().duration_secs.max(1));
+                let speed = (state.playback_speed)();
+                let mut next = (state.position_secs)() + 0.5 * speed;
+                if let (Some(a), Some(b)) = ((state.loop_a)(), (state.loop_b)()) {
+                    if next >= b {
+                        next = a;
+                    }
+                } else if next >= dur {
+                    match (state.repeat_mode)() {
+                        RepeatMode::One => next = 0.0,
+                        RepeatMode::All => {
+                            let len = state.library.read().len().max(1);
+                            state.active_index.set(((state.active_index)() + 1) % len);
+                            next = 0.0;
+                        }
+                        RepeatMode::Off => {
+                            next = dur;
+                            state.is_playing.set(false);
+                        }
+                    }
+                }
+                state.position_secs.set(next);
+            }
+            // Gently advance active Web showcase downloads so the IDM tracker feels alive
+            let has_active_dl = state
+                .downloads
+                .read()
+                .iter()
+                .any(|j| j.status == DownloadStatus::Downloading);
+            if has_active_dl {
+                let speed_cap = (state.dl_speed_limit_mbps)();
+                let step = match speed_cap {
+                    Some(5) => 0.4,
+                    Some(10) => 0.8,
+                    Some(25) => 1.3,
+                    _ => 1.6,
+                };
+                for job in state.downloads.write().iter_mut() {
+                    if job.status == DownloadStatus::Downloading {
+                        job.progress_pct = (job.progress_pct + step).min(100.0);
+                        if job.progress_pct >= 100.0 {
+                            job.status = DownloadStatus::Completed;
+                            job.speed_label = "Done".to_string();
+                            job.eta_label = "00:00".to_string();
+                        }
+                    }
+                }
+            }
+        }
+    });
     let theme_attr = (state.theme_mode)().as_attr();
     let accent_attr = (state.accent_preset)().as_attr();
     let dir_attr = (state.layout_dir)().as_attr();
@@ -299,12 +367,17 @@ fn AppShell() -> Element {
                 div {
                     class: "vlc-dropzone-overlay",
                     "data-testid": "media-dropzone-overlay",
-                    div { class: "vlc-dropzone-card",
+                    div { class: "vlc-dropzone-card vlc-dropzone-modal-card",
                         div { class: "vlc-dropzone-icon",
-                            Upload { size: "26px" }
+                            Upload { size: "28px" }
                         }
-                        h3 { "Drop media files to play" }
-                        p { "Supports MP4, MKV, WebM, MP3, FLAC, WAV, and .SRT / .VTT subtitles" }
+                        h3 { "Drop media or subtitles to play" }
+                        p { "Release anywhere to load instantly into BlitzPlay Engine" }
+                        div { class: "vlc-dropzone-formats",
+                            for fmt in ["MP4", "MKV", "WEBM", "FLAC", "MP3", "SRT / ASS"] {
+                                span { key: "ovf-{fmt}", class: "vlc-format-pill vlc-mono", "{fmt}" }
+                            }
+                        }
                     }
                 }
             }

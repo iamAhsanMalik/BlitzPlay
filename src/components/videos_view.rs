@@ -1,5 +1,6 @@
 use crate::state::{format_time, use_player_state, MediaItem, MediaKind};
 use dioxus::prelude::*;
+use dioxus_blitzplay::PlayerContext;
 use dioxus_components::badge::{Badge, BadgeVariant};
 use dioxus_components::data_grid::{DataGrid, GridColumn};
 use dioxus_icons::lucide::{Check, Info, LayoutGrid, Play, Table, X};
@@ -28,6 +29,7 @@ enum WatchedFilter {
 #[component]
 pub fn VideosView() -> Element {
     let mut state = use_player_state();
+    let engine = try_use_context::<PlayerContext>();
     let mut view_mode = use_signal(|| VideoViewMode::Grid);
     let mut res_filter = use_signal(|| ResolutionFilter::All);
     let mut watched_filter = use_signal(|| WatchedFilter::All);
@@ -77,7 +79,7 @@ pub fn VideosView() -> Element {
     rsx! {
         div { class: "vlc-videos-view", "data-testid": "vlc-videos-view",
             div { class: "vlc-filter-bar",
-                div { class: "vlc-filter-group",
+                div { class: "vlc-filter-group vlc-filter-scroll",
                     for (label, filter_val) in [
                         ("All Res", ResolutionFilter::All),
                         ("4K", ResolutionFilter::Uhd4k),
@@ -91,6 +93,7 @@ pub fn VideosView() -> Element {
                             "{label}"
                         }
                     }
+                    span { class: "vlc-toolbar-divider" }
                     for (label, w_val) in [
                         ("All", WatchedFilter::All),
                         ("Unwatched", WatchedFilter::Unwatched),
@@ -133,26 +136,41 @@ pub fn VideosView() -> Element {
                             key: "vid-{item.id}",
                             class: "vlc-media-card",
                             div {
-                                class: "vlc-media-thumb",
+                                class: "vlc-media-thumb vlc-art-{item.id}",
                                 onclick: move |_| {
                                     state.active_index.set(idx);
                                     state.position_secs.set(0.0);
                                     state.is_playing.set(true);
+                                    state.stage_visible.set(true);
+                                    if let Some(eng) = engine {
+                                        eng.play();
+                                    }
                                 },
-                                Badge { variant: BadgeVariant::Primary, "{item.resolution}" }
-                                span { class: "vlc-bidi-ltr vlc-duration-pill", "{format_time(item.duration_secs)}" }
+                                div { class: "vlc-thumb-center-overlay",
+                                    span { class: "vlc-resume-play-badge",
+                                        Play { size: "15px" }
+                                    }
+                                }
+                                div { class: "vlc-thumb-corner-row",
+                                    Badge { variant: BadgeVariant::Primary, "{item.resolution}" }
+                                    span { class: "vlc-bidi-ltr vlc-duration-pill", "{format_time(item.duration_secs)}" }
+                                }
                             }
                             div { class: "vlc-media-meta",
                                 span { class: "vlc-media-title", "{item.title}" }
                                 span { class: "vlc-media-sub", "{item.codec} · {item.artist_or_studio}" }
                                 div { class: "vlc-card-actions",
                                     button {
-                                        class: "vlc-mini-btn",
+                                        class: "vlc-mini-btn vlc-chip-active",
                                         r#type: "button",
                                         onclick: move |_| {
                                             state.active_index.set(idx);
                                             state.position_secs.set(0.0);
                                             state.is_playing.set(true);
+                                            state.stage_visible.set(true);
+                                            if let Some(eng) = engine {
+                                                eng.play();
+                                            }
                                         },
                                         Play { size: "12px" }
                                         span { "Play" }
@@ -166,7 +184,7 @@ pub fn VideosView() -> Element {
                                             }
                                         },
                                         Check { size: "12px" }
-                                        span { if item.watched { "Watched" } else { "Mark Watched" } }
+                                        span { if item.watched { "Watched" } else { "Mark" } }
                                     }
                                     button {
                                         class: "vlc-mini-btn",
@@ -198,7 +216,12 @@ pub fn VideosView() -> Element {
 
             if let Some(detail) = info_item() {
                 div { class: "vlc-modal-backdrop",
-                    div { class: "vlc-modal-card", role: "dialog", "aria-label": "Media Information",
+                    onclick: move |_| info_item.set(None),
+                    div {
+                        class: "vlc-modal-card",
+                        role: "dialog",
+                        "aria-label": "Media Information",
+                        onclick: move |evt| evt.stop_propagation(),
                         div { class: "vlc-eq-row",
                             strong { "Media Information" }
                             button {

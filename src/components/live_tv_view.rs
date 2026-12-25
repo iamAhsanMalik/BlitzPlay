@@ -1,5 +1,7 @@
 use crate::state::use_player_state;
 use dioxus::prelude::*;
+use dioxus_blitzplay::core::MediaSource;
+use dioxus_blitzplay::PlayerContext;
 use dioxus_components::badge::{Badge, BadgeVariant};
 use dioxus_icons::lucide::{Cast, ChevronDown, ChevronUp, Globe, Play, Radio};
 
@@ -118,6 +120,7 @@ const CAST_DEVICES: [&str; 3] = [
 #[component]
 pub fn LiveTvView() -> Element {
     let mut state = use_player_state();
+    let engine = try_use_context::<PlayerContext>();
     let mut category = use_signal(|| "All".to_string());
     let mut active_channel_idx = use_signal(|| 0usize);
     let mut stream_input =
@@ -195,6 +198,11 @@ pub fn LiveTvView() -> Element {
                         r#type: "button",
                         onclick: move |_| {
                             state.is_playing.set(true);
+                            state.stage_visible.set(true);
+                            if let Some(eng) = engine {
+                                eng.load(MediaSource::Url(current_ch.stream_url.to_string()));
+                                eng.play();
+                            }
                             status_msg.set(Some(format!("Tuned to {} ({})", current_ch.name, cast_target())));
                         },
                         Play { size: "13px" }
@@ -233,7 +241,7 @@ pub fn LiveTvView() -> Element {
                         button {
                             key: "cast-{dev}",
                             r#type: "button",
-                            class: if cast_target() == dev { "vlc-mini-btn vlc-chip-active" } else { "vlc-mini-btn" },
+                            class: if cast_target() == dev { "vlc-seg-btn vlc-seg-btn-active" } else { "vlc-seg-btn" },
                             onclick: move |_| cast_target.set(dev.to_string()),
                             "{dev}"
                         }
@@ -317,6 +325,11 @@ pub fn LiveTvView() -> Element {
                                 }
                                 status_msg.set(Some(format!("Streaming: {url}")));
                                 state.is_playing.set(true);
+                                state.stage_visible.set(true);
+                                if let Some(eng) = engine {
+                                    eng.load(MediaSource::Url(url));
+                                    eng.play();
+                                }
                             }
                         },
                         Play { size: "13px" }
