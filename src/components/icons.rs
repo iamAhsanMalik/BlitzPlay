@@ -1,50 +1,64 @@
 use dioxus::prelude::*;
 
-/// Signature Juxtopposed VLC Cone SVG (uses crisp orange stripes with dark-neutral contour).
+/// Signature BlitzPlay geometric logo: an electric amber-to-coral play triangle
+/// sliced by a crisp lightning bolt inside a dark obsidian squircle.
 #[component]
-pub fn VlcConeSvg(#[props(default = 20)] size: u32) -> Element {
+pub fn BlitzPlayLogo(#[props(default = 20)] size: u32) -> Element {
     rsx! {
         svg {
             width: "{size}",
             height: "{size}",
-            view_box: "0 0 24 24",
+            view_box: "0 0 32 32",
             fill: "none",
             "aria-hidden": "true",
-            // Base platform
-            path {
-                d: "M4 19.5h16l-1.5-2.5h-13L4 19.5Z",
-                fill: "#d37918",
+            defs {
+                linearGradient {
+                    id: "blitzPlayGrad",
+                    x1: "4",
+                    y1: "4",
+                    x2: "28",
+                    y2: "28",
+                    gradient_units: "userSpaceOnUse",
+                    stop { offset: "0%", stop_color: "#ffb340" }
+                    stop { offset: "55%", stop_color: "#ff6b1a" }
+                    stop { offset: "100%", stop_color: "#e13d5a" }
+                }
             }
-            // Cone body
-            path {
-                d: "M6.2 17L10.4 4.4c.3-.9 1.1-1.4 1.6-1.4s1.3.5 1.6 1.4L17.8 17H6.2Z",
-                fill: "#e88a24",
-            }
-            // Upper reflective white stripe
-            path {
-                d: "M9.3 8.5h5.4l.8 2.4H8.5l.8-2.4Z",
-                fill: "#f5f5f5",
-            }
-            // Lower reflective white stripe
-            path {
-                d: "M7.8 13.1h8.4l.8 2.4H7.0l.8-2.4Z",
-                fill: "#f5f5f5",
-            }
-            // Subtle bottom shadow rim
+            // Dark rounded obsidian tile with subtle rim
             rect {
-                x: "3.5",
-                y: "19.5",
-                width: "17",
-                height: "1.6",
-                rx: "0.8",
-                fill: "#ab6314",
+                x: "1",
+                y: "1",
+                width: "30",
+                height: "30",
+                rx: "8",
+                fill: "#121318",
+                stroke: "#2b2d38",
+                stroke_width: "1",
+            }
+            // Vibrant geometric Play triangle
+            path {
+                d: "M10 8.2L24.5 16L10 23.8V8.2Z",
+                fill: "url(#blitzPlayGrad)",
+            }
+            // Razor-sharp Blitz lightning bolt cutting across the play prism
+            path {
+                d: "M18.1 5.5L11.6 16.4H16.2L14.2 26.5L21.5 14.8H16.7L18.1 5.5Z",
+                fill: "#fff8ef",
             }
         }
     }
 }
 
+/// Backward-compatible alias that renders [`BlitzPlayLogo`].
+#[component]
+pub fn VlcConeSvg(#[props(default = 20)] size: u32) -> Element {
+    rsx! {
+        BlitzPlayLogo { size }
+    }
+}
+
 /// Signature Juxtopposed Cone Volume SVG wedge (88x28).
-/// Keeps VLC's classic green -> orange -> red loudness gradient regardless of accent color.
+/// Keeps the classic green -> orange -> red loudness gradient regardless of accent color.
 #[component]
 pub fn ConeVolumeSvg(volume_pct: f64, #[props(default = false)] bar_style: bool) -> Element {
     let clamped = volume_pct.clamp(0.0, 200.0);

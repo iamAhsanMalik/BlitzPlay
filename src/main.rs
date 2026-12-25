@@ -18,7 +18,10 @@ use crate::components::{
 use crate::state::{format_time, NavSection, PlaybackEngine, PlayerState, StageMode};
 use dioxus::html::HasFileData;
 use dioxus::prelude::*;
+use dioxus_blitzplay::core::MediaSource;
+use dioxus_blitzplay::{use_player, Player};
 use dioxus_icons::lucide::{Upload, X};
+use std::path::PathBuf;
 
 mod components;
 mod effects;
@@ -56,7 +59,20 @@ fn main() {
 
 #[component]
 pub fn App() -> Element {
+    rsx! {
+        document::Stylesheet { href: dioxus_components::THEME }
+        document::Stylesheet { href: asset!("/assets/vlc.css") }
+        document::Stylesheet { href: asset!("/assets/blitz-compat.css") }
+        Player::Root { class: "vlc-engine-root",
+            AppShell {}
+        }
+    }
+}
+
+#[component]
+fn AppShell() -> Element {
     let mut state = use_context_provider(PlayerState::new);
+    let engine = use_player();
     let theme_attr = (state.theme_mode)().as_attr();
     let accent_attr = (state.accent_preset)().as_attr();
     let dir_attr = (state.layout_dir)().as_attr();
@@ -78,9 +94,6 @@ pub fn App() -> Element {
         && !hide_ui;
 
     rsx! {
-        document::Stylesheet { href: dioxus_components::THEME }
-        document::Stylesheet { href: asset!("/assets/vlc.css") }
-        document::Stylesheet { href: asset!("/assets/blitz-compat.css") }
         div {
             class: if hide_ui { "vlc-shell vlc-root vlc-ui-hidden" } else { "vlc-shell vlc-root" },
             "data-testid": "vlc-root",
@@ -88,6 +101,7 @@ pub fn App() -> Element {
             "data-theme": theme_attr,
             "data-accent": accent_attr,
             "data-high-contrast": high_contrast,
+            "data-engine-backend": engine.backend_name(),
             dir: dir_attr,
             tabindex: 0,
             ondragover: move |evt| {
@@ -103,6 +117,16 @@ pub fn App() -> Element {
                 evt.prevent_default();
                 state.drag_active.set(false);
                 let files: Vec<String> = evt.files().into_iter().map(|f| f.name()).collect();
+                if let Some(first_media) = files.iter().find(|f| {
+                    let lower = f.to_ascii_lowercase();
+                    !(lower.ends_with(".srt")
+                        || lower.ends_with(".vtt")
+                        || lower.ends_with(".ass")
+                        || lower.ends_with(".ssa"))
+                }) {
+                    engine.load(MediaSource::LocalFile(PathBuf::from(first_media)));
+                    engine.play();
+                }
                 state.ingest_local_files(files);
             },
             oncontextmenu: move |evt| {
@@ -182,6 +206,7 @@ pub fn App() -> Element {
                         Key::Character(ref c) if c == " " => {
                             evt.prevent_default();
                             state.toggle_play();
+                            engine.toggle_play();
                             state.show_osd("Space", if (state.is_playing)() { "Play" } else { "Pause" });
                         }
                         Key::Character(ref c) if c.eq_ignore_ascii_case("f") => {
@@ -196,9 +221,11 @@ pub fn App() -> Element {
                         Key::Character(ref c) if c.eq_ignore_ascii_case("m") => {
                             if (state.volume_pct)() > 0.0 {
                                 state.set_volume(0.0);
+                                engine.set_volume(0.0);
                                 state.show_osd("M", "Muted");
                             } else {
                                 state.set_volume(100.0);
+                                engine.set_volume(100.0);
                                 state.show_osd("M", "Volume 100%");
                             }
                         }
@@ -224,20 +251,25 @@ pub fn App() -> Element {
                         Key::Character(ref c) if c.eq_ignore_ascii_case("g") => {
                             let next = (state.subtitle_delay_ms)() - 50;
                             state.subtitle_delay_ms.set(next);
+                            engine.set_subtitle_delay_ms(next);
                             state.show_osd("G", format!("Sub Delay {next:+}ms"));
                         }
                         Key::Character(ref c) if c.eq_ignore_ascii_case("h") => {
                             let next = (state.subtitle_delay_ms)() + 50;
                             state.subtitle_delay_ms.set(next);
+                            engine.set_subtitle_delay_ms(next);
                             state.show_osd("H", format!("Sub Delay {next:+}ms"));
                         }
                         Key::Character(ref c) if c.eq_ignore_ascii_case("s") => {
                             state.is_playing.set(false);
                             state.position_secs.set(0.0);
+                            engine.stop();
                             state.show_osd("S", "Stopped");
                         }
                         Key::Character(ref c) if c.eq_ignore_ascii_case("e") => {
-                            state.seek((state.position_secs)() + 1.0);
+                            let next_pos = (state.position_secs)() + 1.0;
+                            state.seek(next_pos);
+                            engine.seek(next_pos);
                             state.show_osd("E", "Next Frame");
                         }
                         Key::Character(ref c) if c.eq_ignore_ascii_case("n") => {
@@ -245,6 +277,7 @@ pub fn App() -> Element {
                             let next = ((state.active_index)() + 1) % len;
                             state.active_index.set(next);
                             state.position_secs.set(0.0);
+                            engine.play_next();
                             state.show_osd("N", "Next Track");
                         }
                         Key::Character(ref c) if c.eq_ignore_ascii_case("p") => {
@@ -253,6 +286,7 @@ pub fn App() -> Element {
                             let prev = if cur == 0 { len - 1 } else { cur - 1 };
                             state.active_index.set(prev);
                             state.position_secs.set(0.0);
+                            engine.play_prev();
                             state.show_osd("P", "Previous Track");
                         }
                         _ => {}
@@ -313,6 +347,8 @@ pub fn App() -> Element {
                         onclick: move |_| {
                             state.seek(f64::from(resume_secs));
                             state.is_playing.set(true);
+                            engine.seek(f64::from(resume_secs));
+                            engine.play();
                             state.resume_pill_dismissed.set(true);
                             state.show_osd("Resume", format!("Jumped to {}", format_time(resume_secs)));
                         },
@@ -375,6 +411,7 @@ mod tests {
     #[test]
     fn vlc_shell_renders_with_dioxus_ui_via_ssr() {
         let html = dioxus_ssr::render_element(rsx! { App {} });
+        assert!(html.contains("data-blitzplay-root=\"true\""));
         assert!(html.contains("vlc-topbar"));
         assert!(html.contains("nav-home"));
         assert!(html.contains("Sintel (Open Movie)"));

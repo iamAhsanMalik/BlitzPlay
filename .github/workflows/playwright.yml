@@ -38,19 +38,17 @@ jobs:
     timeout-minutes: 25
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: DioxusLabs/dioxus-ci/actions/setup-dioxus@v0.1.0
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.98.1
         with:
-          toolchain: 1.98.1
           targets: x86_64-unknown-linux-gnu,wasm32-unknown-unknown
-          cache: "false"
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: dx-web-release
           cache-all-crates: "true"
           cache-on-failure: "true"
           cache-directories: target/dx
-      - name: Cache dioxus-cli & wasm tools
+      - name: Cache dioxus-cli (0.8.0-alpha.4)
         id: cache-dx
         uses: actions/cache@v4
         with:
@@ -58,13 +56,14 @@ jobs:
             ~/.cargo/bin/dx
             ~/.local/share/dioxus
             ~/.cache/dioxus
-          key: ${{ runner.os }}-dx-cli-0.7.9-v1
-      - if: steps.cache-dx.outputs.cache-hit != 'true'
+          key: ${{ runner.os }}-dx-cli-0.8.0-alpha.4-v1
+      - name: Install dioxus-cli 0.8.0-alpha.4
+        if: steps.cache-dx.outputs.cache-hit != 'true'
         uses: DioxusLabs/dioxus-ci/actions/install-dioxus-cli@v0.1.0
         with:
-          version: 0.7.9
+          version: 0.8.0-alpha.4
       - name: Build web bundle once
-        run: dx bundle --web --release --features web
+        run: dx bundle --platform web --release --features web
       - name: Stage static bundle & record WASM/JS sizes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -109,7 +108,7 @@ jobs:
         shardIndex: [1, 2]
         shardTotal: [2]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*
