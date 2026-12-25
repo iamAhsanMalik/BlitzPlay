@@ -1,0 +1,49 @@
+name: Sync blitzplay-engine
+
+on:
+  repository_dispatch:
+    types: [blitzplay-engine-updated]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    name: Update dioxus-blitzplay & Verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Update dioxus-blitzplay lockfile entry
+        run: cargo update -p dioxus-blitzplay
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Unit & SSR tests
+        run: cargo test
+
+      - name: Create Pull Request
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          commit-message: "chore(deps): sync dioxus-blitzplay from blitzplay-engine"
+          title: "chore(deps): sync dioxus-blitzplay"
+          body: |
+            Automated lockfile sync triggered by an update to `iamAhsanMalik/blitzplay-engine`.
+
+            - Updated `dioxus-blitzplay` via `cargo update -p dioxus-blitzplay`
+            - Verified with `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`
+          branch: chore/sync-blitzplay-engine
+          delete-branch: true

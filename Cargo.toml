@@ -8,9 +8,11 @@ description = "BlitzPlay — Cross-platform native media player built with Dioxu
 
 [dependencies]
 dioxus = "=0.8.0-alpha.4"
+dioxus-blitzplay = { git = "https://github.com/iamAhsanMalik/blitzplay-engine", branch = "main" }
 dioxus-components = { git = "https://github.com/iamAhsanMalik/dioxus-ui", branch = "main" }
 dioxus-primitives = { git = "https://github.com/iamAhsanMalik/dioxus-ui", branch = "main" }
 dioxus-icons = "=0.2.0-alpha.4"
+dioxus-native = { version = "=0.8.0-alpha.4", optional = true, features = ["complex-scripts"] }
 tracing = { version = "0.1", features = ["std", "release_max_level_warn"] }
 rfd = { version = "0.17", optional = true }
 
@@ -20,8 +22,15 @@ dioxus-ssr = "=0.8.0-alpha.4"
 [features]
 default = []
 web = ["dioxus/web", "dioxus-primitives/web", "dioxus-components/web"]
-desktop = ["dioxus/desktop"]
-native = ["dioxus/native", "dep:rfd"]
+desktop = ["dioxus/desktop", "dioxus-blitzplay/auto-provision"]
+native = [
+    "dioxus/native",
+    "dep:dioxus-native",
+    "dep:rfd",
+    "dioxus-blitzplay/blitz-surface",
+    "dioxus-blitzplay/auto-provision",
+]
+mpv-native = ["dioxus-blitzplay/mpv-native"]
 
 [profile.release]
 opt-level = 3

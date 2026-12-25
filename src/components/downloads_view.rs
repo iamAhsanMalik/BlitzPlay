@@ -1,12 +1,44 @@
 use crate::state::{use_player_state, DownloadJob, DownloadStatus};
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{
-    Check, Download, Folder, LayoutGrid, Link, List, Pause, Play, Plus, Trash2,
+use dioxus_blitzplay::downloader::{
+    DownloadQuality, DownloadRequest, DownloadStatus as EngineDownloadStatus,
 };
+use dioxus_blitzplay::PlayerContext;
+use dioxus_icons::lucide::{
+    Check, Download, Folder, LayoutGrid, Link, List, Pause, Play, Plus, Trash2, X,
+};
+use std::path::PathBuf;
+
+fn map_quality_preset(mode: &str, quality: &str) -> DownloadQuality {
+    if mode == "Audio Only" {
+        return DownloadQuality::AudioOpus;
+    }
+    match quality {
+        "2160p 4K" => DownloadQuality::P2160,
+        "1080p60" => DownloadQuality::P1080,
+        "720p" => DownloadQuality::P720,
+        "FLAC 24-bit" => DownloadQuality::AudioOpus,
+        _ => DownloadQuality::Best,
+    }
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const MB: f64 = 1024.0 * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.2} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.1} MB", b / MB)
+    } else {
+        format!("{:.0} KB", b / 1024.0)
+    }
+}
 
 #[component]
 pub fn DownloadsView() -> Element {
     let mut state = use_player_state();
+    let engine = try_use_context::<PlayerContext>();
     let mut url_input = use_signal(String::new);
     let mut format = use_signal(|| "Video + Audio");
     let mut quality = use_signal(|| "2160p 4K");
@@ -16,6 +48,27 @@ pub fn DownloadsView() -> Element {
     let mut grid_mode = use_signal(|| true);
 
     let jobs = state.downloads.read().clone();
+    let engine_tasks = engine
+        .map(|eng| eng.downloads.read().clone())
+        .unwrap_or_default();
+
+    let engine_active = engine_tasks
+        .iter()
+        .filter(|t| {
+            matches!(
+                t.status,
+                EngineDownloadStatus::Queued
+                    | EngineDownloadStatus::FetchingMetadata
+                    | EngineDownloadStatus::Downloading
+                    | EngineDownloadStatus::PostProcessing
+            )
+        })
+        .count();
+    let engine_completed = engine_tasks
+        .iter()
+        .filter(|t| t.status == EngineDownloadStatus::Completed)
+        .count();
+
     let active_count = jobs
         .iter()
         .filter(|j| {
@@ -24,11 +77,13 @@ pub fn DownloadsView() -> Element {
                 DownloadStatus::Downloading | DownloadStatus::Queued
             )
         })
-        .count();
+        .count()
+        + engine_active;
     let completed_count = jobs
         .iter()
         .filter(|j| j.status == DownloadStatus::Completed)
-        .count();
+        .count()
+        + engine_completed;
     let current = state.current_item();
     let save_dir = state.settings.read().record_dir.clone();
 
@@ -52,7 +107,7 @@ pub fn DownloadsView() -> Element {
                 div { class: "vlc-dl-composer-head",
                     div {
                         h2 { class: "vlc-dl-heading", "Media Downloader" }
-                        p { class: "vlc-dl-sub", "Paste a YouTube, Vimeo, HLS (.m3u8), or direct stream URL — ready for yt-dlp & ffmpeg integration." }
+                        p { class: "vlc-dl-sub", "Paste a YouTube, Vimeo, HLS (.m3u8), or direct stream URL — powered by blitzplay-dl (yt-dlp & ffmpeg)." }
                     }
                     button {
                         class: "vlc-btn-secondary",
@@ -108,32 +163,47 @@ pub fn DownloadsView() -> Element {
                             } else {
                                 raw
                             };
-                            let derived_title = url
-                                .rsplit('/')
-                                .next()
-                                .filter(|s| !s.is_empty())
-                                .unwrap_or("Network Stream")
-                                .to_string();
-                            let id = format!("dl-{}", state.downloads.read().len() + 1);
-                            state.downloads.write().insert(
-                                0,
-                                DownloadJob {
-                                    id,
-                                    title: format!("Stream · {derived_title}"),
-                                    url,
-                                    format: (format)().to_string(),
-                                    quality: (quality)().to_string(),
-                                    container: (container)().to_string(),
-                                    size_label: "42 MB / 640 MB".to_string(),
-                                    speed_label: "16.5 MB/s".to_string(),
-                                    eta_label: "00:38".to_string(),
-                                    progress_pct: 8.0,
-                                    embed_subs: (embed_subs)(),
-                                    status: DownloadStatus::Downloading,
-                                },
-                            );
-                            url_input.set(String::new());
-                            state.show_osd("yt-dlp", "Download added to queue");
+
+                            if let Some(eng) = engine {
+                                let out_dir = PathBuf::from(state.settings.read().record_dir.clone());
+                                eng.start_download(DownloadRequest {
+                                    url: url.clone(),
+                                    output_dir: out_dir,
+                                    quality: map_quality_preset((format)(), (quality)()),
+                                    embed_subtitles: (embed_subs)(),
+                                    embed_thumbnail: true,
+                                    subtitle_langs: None,
+                                });
+                                url_input.set(String::new());
+                                state.show_osd("yt-dlp", "Live download started via blitzplay-dl");
+                            } else {
+                                let derived_title = url
+                                    .rsplit('/')
+                                    .next()
+                                    .filter(|s| !s.is_empty())
+                                    .unwrap_or("Network Stream")
+                                    .to_string();
+                                let id = format!("dl-{}", state.downloads.read().len() + 1);
+                                state.downloads.write().insert(
+                                    0,
+                                    DownloadJob {
+                                        id,
+                                        title: format!("Stream · {derived_title}"),
+                                        url,
+                                        format: (format)().to_string(),
+                                        quality: (quality)().to_string(),
+                                        container: (container)().to_string(),
+                                        size_label: "42 MB / 640 MB".to_string(),
+                                        speed_label: "16.5 MB/s".to_string(),
+                                        eta_label: "00:38".to_string(),
+                                        progress_pct: 8.0,
+                                        embed_subs: (embed_subs)(),
+                                        status: DownloadStatus::Downloading,
+                                    },
+                                );
+                                url_input.set(String::new());
+                                state.show_osd("yt-dlp", "Download added to queue");
+                            }
                         },
                         Plus { size: "14px" }
                         span { "Download" }
@@ -238,6 +308,9 @@ pub fn DownloadsView() -> Element {
                             r#type: "button",
                             onclick: move |_| {
                                 state.downloads.write().retain(|j| j.status != DownloadStatus::Completed);
+                                if let Some(eng) = engine {
+                                    eng.clear_completed_downloads();
+                                }
                             },
                             Trash2 { size: "12px" }
                             span { "Clear Completed" }
@@ -246,8 +319,101 @@ pub fn DownloadsView() -> Element {
                 }
             }
 
-            // Transfers Queue List
+            // Transfers Queue List (Live blitzplay-dl tasks + sample items)
             div { class: if (grid_mode)() { "vlc-dl-grid" } else { "vlc-dl-list" },
+                for task in engine_tasks {
+                    {
+                        let task_id_cancel = task.id.clone();
+                        let task_id_remove = task.id.clone();
+                        let pct = task.progress.percent.clamp(0.0, 100.0);
+                        let dl_size = format_bytes(task.progress.downloaded_bytes);
+                        let speed = task
+                            .progress
+                            .speed_bytes_per_sec
+                            .map(|s| format!("{}/s", format_bytes(s as u64)))
+                            .unwrap_or_else(|| "--".to_string());
+                        let eta = task
+                            .progress
+                            .eta_secs
+                            .map(|s| format!("{:02}:{:02}", s / 60, s % 60))
+                            .unwrap_or_else(|| "--:--".to_string());
+                        let status_label = format!("{:?}", task.status);
+                        let is_done = task.status == EngineDownloadStatus::Completed;
+                        let is_active = matches!(
+                            task.status,
+                            EngineDownloadStatus::Queued
+                                | EngineDownloadStatus::FetchingMetadata
+                                | EngineDownloadStatus::Downloading
+                                | EngineDownloadStatus::PostProcessing
+                        );
+                        rsx! {
+                            div { key: "eng-{task.id}", class: "vlc-dl-card",
+                                div { class: "vlc-dl-card-top",
+                                    div { class: "vlc-dl-card-info",
+                                        div { class: "vlc-dl-card-title-row",
+                                            span { class: "vlc-dl-title", "{task.title}" }
+                                            span {
+                                                class: if is_done {
+                                                    "vlc-dl-status vlc-dl-status-done"
+                                                } else if is_active {
+                                                    "vlc-dl-status vlc-dl-status-active"
+                                                } else {
+                                                    "vlc-dl-status"
+                                                },
+                                                "{status_label}"
+                                            }
+                                        }
+                                        div { class: "vlc-dl-meta vlc-mono",
+                                            "{task.quality.as_key()} · {task.url}"
+                                            if let Some(err) = &task.error {
+                                                " · {err}"
+                                            }
+                                        }
+                                    }
+                                    div { class: "vlc-dl-card-actions",
+                                        if is_active {
+                                            button {
+                                                class: "vlc-chip-btn",
+                                                r#type: "button",
+                                                aria_label: "Cancel download",
+                                                onclick: move |_| {
+                                                    if let Some(eng) = engine {
+                                                        eng.cancel_download(&task_id_cancel);
+                                                    }
+                                                },
+                                                X { size: "12px" }
+                                                span { "Cancel" }
+                                            }
+                                        }
+                                        button {
+                                            class: "vlc-icon-btn",
+                                            r#type: "button",
+                                            aria_label: "Remove download",
+                                            onclick: move |_| {
+                                                if let Some(eng) = engine {
+                                                    eng.remove_download(&task_id_remove);
+                                                }
+                                            },
+                                            Trash2 { size: "13px" }
+                                        }
+                                    }
+                                }
+                                div { class: "vlc-dl-prog-row",
+                                    div { class: "vlc-dl-prog-track",
+                                        div {
+                                            class: if is_done { "vlc-dl-prog-fill vlc-dl-prog-done" } else { "vlc-dl-prog-fill" },
+                                            style: "width: {pct:.0}%;",
+                                        }
+                                    }
+                                    span { class: "vlc-mono vlc-dl-stats",
+                                        "{pct:.0}% · {dl_size} · {speed} · ETA {eta}"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 for (idx, job) in filtered_jobs {
                     div { key: "{job.id}", class: "vlc-dl-card",
                         div { class: "vlc-dl-card-top",

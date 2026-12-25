@@ -3,12 +3,24 @@ use crate::state::{
     StageMode,
 };
 use dioxus::prelude::*;
+use dioxus_blitzplay::core::AspectMode as EngineAspectMode;
+use dioxus_blitzplay::{Player, PlayerContext};
 use dioxus_components::badge::{Badge, BadgeVariant};
 use dioxus_icons::lucide::{Download, Maximize2, Minimize2, Pause, Play, Repeat, X};
+
+fn to_engine_aspect(aspect: AspectMode) -> EngineAspectMode {
+    match aspect {
+        AspectMode::Ratio16x9 => EngineAspectMode::Ratio16x9,
+        AspectMode::Ratio21x9 => EngineAspectMode::Ratio21x9,
+        AspectMode::Ratio4x3 => EngineAspectMode::Ratio4x3,
+        AspectMode::Fill => EngineAspectMode::Fill,
+    }
+}
 
 #[component]
 pub fn VideoStage() -> Element {
     let mut state = use_player_state();
+    let engine = try_use_context::<PlayerContext>();
     let mode = (state.stage_mode)();
     if mode == StageMode::Library {
         return rsx! {};
@@ -70,6 +82,9 @@ pub fn VideoStage() -> Element {
                 onclick: move |_| {
                     if state.settings.read().click_video_to_pause {
                         state.toggle_play();
+                        if let Some(eng) = engine {
+                            eng.toggle_play();
+                        }
                         state.show_osd("Click", if (state.is_playing)() { "Play" } else { "Pause" });
                     }
                 },
@@ -82,6 +97,9 @@ pub fn VideoStage() -> Element {
                     state.stage_mode.set(next);
                     state.show_osd("F", if next == StageMode::Fullscreen { "Fullscreen" } else { "Windowed" });
                 },
+                if engine.is_some() {
+                    Player::VideoSurface { class: "vlc-engine-surface" }
+                }
                 div { class: "vlc-video-backdrop-art",
                     span { class: "vlc-video-title-watermark", "{current.title}" }
                     span { class: "vlc-media-sub", "{current.resolution} · {current.codec} · Aspect {aspect.label()}" }
@@ -110,6 +128,9 @@ pub fn VideoStage() -> Element {
                                 onclick: move |evt| {
                                     evt.stop_propagation();
                                     state.aspect_mode.set(asp);
+                                    if let Some(eng) = engine {
+                                        eng.set_aspect(to_engine_aspect(asp));
+                                    }
                                 },
                                 "{asp.label()}"
                             }
@@ -246,6 +267,9 @@ pub fn VideoStage() -> Element {
                                 onclick: move |evt| {
                                     evt.stop_propagation();
                                     state.toggle_play();
+                                    if let Some(eng) = engine {
+                                        eng.toggle_play();
+                                    }
                                 },
                                 if playing { Pause { size: "15px" } } else { Play { size: "15px" } }
                             }
@@ -262,7 +286,11 @@ pub fn VideoStage() -> Element {
                                     onpointerenter: move |_| hover_secs.set(Some((dur * f64::from(step) / 100.0) as u32)),
                                     onclick: move |evt| {
                                         evt.stop_propagation();
-                                        state.seek(dur * f64::from(step) / 100.0);
+                                        let target = dur * f64::from(step) / 100.0;
+                                        state.seek(target);
+                                        if let Some(eng) = engine {
+                                            eng.seek(target);
+                                        }
                                     },
                                     "{step}%"
                                 }
