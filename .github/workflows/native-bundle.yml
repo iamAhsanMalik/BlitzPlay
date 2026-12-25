@@ -85,7 +85,7 @@ jobs:
           for pkg in $DX_PACKAGE_TYPES; do
             pkg_args+=(--package-types "$pkg")
           done
-          dx bundle "$DX_PLATFORM" --renderer native --profile production "${pkg_args[@]}" --out-dir dist/native
+          dx bundle "$DX_PLATFORM" --renderer native --features native --profile production "${pkg_args[@]}" --out-dir dist/native
 
       - name: Upload Native Bundle Artifact
         uses: actions/upload-artifact@v4
