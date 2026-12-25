@@ -21,6 +21,8 @@ allow = [
     "BSL-1.0",
     "MPL-2.0",
     "CDLA-Permissive-2.0",
+    "LGPL-2.1",
+    "LGPL-2.1-or-later",
 ]
 
 [bans]

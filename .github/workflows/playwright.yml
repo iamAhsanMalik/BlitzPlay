@@ -48,7 +48,7 @@ jobs:
           cache-all-crates: "true"
           cache-on-failure: "true"
           cache-directories: target/dx
-      - name: Cache dioxus-cli (matching Dioxus 0.8 rev)
+      - name: Cache dioxus-cli (0.8.0-alpha.4)
         id: cache-dx
         uses: actions/cache@v4
         with:
@@ -56,13 +56,12 @@ jobs:
             ~/.cargo/bin/dx
             ~/.local/share/dioxus
             ~/.cache/dioxus
-          key: ${{ runner.os }}-dx-cli-d2a18ae3dc7a4cf51ed684e074e38590a46334ee-v1
-      - name: Install matching dioxus-cli
+          key: ${{ runner.os }}-dx-cli-0.8.0-alpha.4-v1
+      - name: Install dioxus-cli 0.8.0-alpha.4
         if: steps.cache-dx.outputs.cache-hit != 'true'
-        run: |
-          cargo install --git https://github.com/DioxusLabs/dioxus \
-            --rev d2a18ae3dc7a4cf51ed684e074e38590a46334ee \
-            dioxus-cli --locked
+        uses: DioxusLabs/dioxus-ci/actions/install-dioxus-cli@v0.1.0
+        with:
+          version: 0.8.0-alpha.4
       - name: Build web bundle once
         run: dx bundle --platform web --release --features web
       - name: Stage static bundle & record WASM/JS sizes
