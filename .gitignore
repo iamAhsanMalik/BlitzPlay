@@ -1,6 +1,8 @@
 /target
 /dist
 /dist-web
+/vendor
+/libmpv-2.dll
 /playwright/node_modules
 /playwright/playwright-report
 /playwright/test-results
