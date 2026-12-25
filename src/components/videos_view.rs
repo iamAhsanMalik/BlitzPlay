@@ -1,4 +1,4 @@
-use crate::state::{format_time, use_player_state, MediaItem, MediaKind};
+use crate::state::{format_time, play_item_at, use_player_state, MediaItem, MediaKind};
 use dioxus::prelude::*;
 use dioxus_blitzplay::PlayerContext;
 use dioxus_components::badge::{Badge, BadgeVariant};
@@ -138,13 +138,7 @@ pub fn VideosView() -> Element {
                             div {
                                 class: "vlc-media-thumb vlc-art-{item.id}",
                                 onclick: move |_| {
-                                    state.active_index.set(idx);
-                                    state.position_secs.set(0.0);
-                                    state.is_playing.set(true);
-                                    state.stage_visible.set(true);
-                                    if let Some(eng) = engine {
-                                        eng.play();
-                                    }
+                                    play_item_at(state, engine, idx, None);
                                 },
                                 div { class: "vlc-thumb-center-overlay",
                                     span { class: "vlc-resume-play-badge",
@@ -164,13 +158,7 @@ pub fn VideosView() -> Element {
                                         class: "vlc-mini-btn vlc-chip-active",
                                         r#type: "button",
                                         onclick: move |_| {
-                                            state.active_index.set(idx);
-                                            state.position_secs.set(0.0);
-                                            state.is_playing.set(true);
-                                            state.stage_visible.set(true);
-                                            if let Some(eng) = engine {
-                                                eng.play();
-                                            }
+                                            play_item_at(state, engine, idx, None);
                                         },
                                         Play { size: "12px" }
                                         span { "Play" }

@@ -1,5 +1,6 @@
 use crate::state::{
-    format_time, use_player_state, BookmarkItem, PlaybackEngine, PlayerControlId, StageMode,
+    format_time, play_next_item, play_prev_item, set_volume_with_engine, toggle_play_current,
+    use_player_state, BookmarkItem, PlaybackEngine, PlayerControlId, StageMode,
 };
 use dioxus::prelude::*;
 use dioxus_blitzplay::core::AbLoop;
@@ -27,7 +28,6 @@ pub fn PlayerBar() -> Element {
     let vol = (state.volume_pct)();
     let max_vol = f64::from(state.settings.read().max_volume_pct.max(100));
     let bar_style = state.settings.read().volume_bar_style;
-    let total_items = state.library.read().len();
     let bookmarks = state.bookmarks.read().clone();
     let profiles = state.profiles.read().clone();
     let active_prof = profiles
@@ -51,13 +51,7 @@ pub fn PlayerBar() -> Element {
                     r#type: "button",
                     aria_label: "Previous track",
                     onclick: move |_| {
-                        let cur = (state.active_index)();
-                        let prev = if cur == 0 { total_items.saturating_sub(1) } else { cur - 1 };
-                        state.active_index.set(prev);
-                        state.position_secs.set(0.0);
-                        if let Some(eng) = engine {
-                            eng.play_prev();
-                        }
+                        play_prev_item(state, engine);
                     },
                     SkipBack { size: "15px" }
                 }
@@ -84,10 +78,7 @@ pub fn PlayerBar() -> Element {
                     r#type: "button",
                     aria_label: if playing { "Pause" } else { "Play" },
                     onclick: move |_| {
-                        state.toggle_play();
-                        if let Some(eng) = engine {
-                            eng.toggle_play();
-                        }
+                        toggle_play_current(state, engine);
                     },
                     if playing { Pause { size: "16px" } } else { Play { size: "16px" } }
                 }
@@ -114,12 +105,7 @@ pub fn PlayerBar() -> Element {
                     r#type: "button",
                     aria_label: "Next track",
                     onclick: move |_| {
-                        let next = ((state.active_index)() + 1) % total_items.max(1);
-                        state.active_index.set(next);
-                        state.position_secs.set(0.0);
-                        if let Some(eng) = engine {
-                            eng.play_next();
-                        }
+                        play_next_item(state, engine);
                     },
                     SkipForward { size: "15px" }
                 }
@@ -422,10 +408,7 @@ pub fn PlayerBar() -> Element {
                             } else {
                                 (last_nonzero_vol)().max(10.0)
                             };
-                            state.set_volume(next);
-                            if let Some(eng) = engine {
-                                eng.set_volume(next);
-                            }
+                            set_volume_with_engine(state, engine, next);
                         },
                         if vol <= 0.1 { VolumeX { size: "15px" } } else { Volume2 { size: "15px" } }
                     }
@@ -450,10 +433,7 @@ pub fn PlayerBar() -> Element {
                             if next > 0.1 {
                                 last_nonzero_vol.set(next);
                             }
-                            state.set_volume(next);
-                            if let Some(eng) = engine {
-                                eng.set_volume(next);
-                            }
+                            set_volume_with_engine(state, engine, next);
                         },
                         onmousemove: move |evt| {
                             if (vol_scrubbing)() {
@@ -463,10 +443,7 @@ pub fn PlayerBar() -> Element {
                                 if next > 0.1 {
                                     last_nonzero_vol.set(next);
                                 }
-                                state.set_volume(next);
-                                if let Some(eng) = engine {
-                                    eng.set_volume(next);
-                                }
+                                set_volume_with_engine(state, engine, next);
                             }
                         },
                         onmouseup: move |_| vol_scrubbing.set(false),
@@ -479,10 +456,7 @@ pub fn PlayerBar() -> Element {
                             if next > 0.1 {
                                 last_nonzero_vol.set(next);
                             }
-                            state.set_volume(next);
-                            if let Some(eng) = engine {
-                                eng.set_volume(next);
-                            }
+                            set_volume_with_engine(state, engine, next);
                         },
                         if bar_style {
                             div { class: "vlc-vol-flat-track",
@@ -541,10 +515,7 @@ pub fn PlayerBar() -> Element {
                                     if v > 0.1 {
                                         last_nonzero_vol.set(v);
                                     }
-                                    state.set_volume(v);
-                                    if let Some(eng) = engine {
-                                        eng.set_volume(v);
-                                    }
+                                    set_volume_with_engine(state, engine, v);
                                 }
                             },
                         }

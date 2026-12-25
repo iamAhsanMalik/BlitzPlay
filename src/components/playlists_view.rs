@@ -1,4 +1,4 @@
-use crate::state::{format_time, use_player_state, MediaKind, PlaylistEntry};
+use crate::state::{format_time, play_item_at, use_player_state, MediaKind, PlaylistEntry};
 use dioxus::prelude::*;
 use dioxus_blitzplay::PlayerContext;
 use dioxus_icons::lucide::{
@@ -97,13 +97,7 @@ pub fn PlaylistsView() -> Element {
                                         evt.stop_propagation();
                                         if let Some(first_id) = pl.item_ids.first() {
                                             if let Some(lib_idx) = state.library.read().iter().position(|m| m.id == *first_id) {
-                                                state.active_index.set(lib_idx);
-                                                state.position_secs.set(0.0);
-                                                state.is_playing.set(true);
-                                                state.stage_visible.set(true);
-                                                if let Some(eng) = engine {
-                                                    eng.play();
-                                                }
+                                            play_item_at(state, engine, lib_idx, None);
                                             }
                                         }
                                     },
@@ -167,13 +161,7 @@ pub fn PlaylistsView() -> Element {
                                     move |_| {
                                         if let Some(fid) = first_id {
                                             if let Some(lib_idx) = state.library.read().iter().position(|m| m.id == fid) {
-                                                state.active_index.set(lib_idx);
-                                                state.position_secs.set(0.0);
-                                                state.is_playing.set(true);
-                                                state.stage_visible.set(true);
-                                                if let Some(eng) = engine {
-                                                    eng.play();
-                                                }
+                                            play_item_at(state, engine, lib_idx, None);
                                             }
                                         }
                                     }
@@ -190,13 +178,7 @@ pub fn PlaylistsView() -> Element {
                                         key: "pli-{active_pl.id}-{item.id}",
                                         class: if (state.active_index)() == lib_idx { "vlc-recent-row vlc-queue-item-active" } else { "vlc-recent-row" },
                                         onclick: move |_| {
-                                            state.active_index.set(lib_idx);
-                                            state.position_secs.set(0.0);
-                                            state.is_playing.set(true);
-                                            state.stage_visible.set(true);
-                                            if let Some(eng) = engine {
-                                                eng.play();
-                                            }
+                                            play_item_at(state, engine, lib_idx, None);
                                         },
                                         div { class: "vlc-recent-icon",
                                             if item.kind == MediaKind::Video {
@@ -215,13 +197,7 @@ pub fn PlaylistsView() -> Element {
                                             r#type: "button",
                                             onclick: move |evt| {
                                                 evt.stop_propagation();
-                                                state.active_index.set(lib_idx);
-                                                state.position_secs.set(0.0);
-                                                state.is_playing.set(true);
-                                                state.stage_visible.set(true);
-                                                if let Some(eng) = engine {
-                                                    eng.play();
-                                                }
+                                            play_item_at(state, engine, lib_idx, None);
                                             },
                                             Play { size: "12px" }
                                             span { "Play" }

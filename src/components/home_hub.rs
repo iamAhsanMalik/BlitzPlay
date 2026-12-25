@@ -1,7 +1,7 @@
-use crate::state::{format_time, use_player_state, MediaKind, NavSection};
-use dioxus::prelude::*;
 #[cfg(not(all(feature = "native", not(feature = "desktop"))))]
-use dioxus_blitzplay::core::MediaSource;
+use crate::state::open_and_play_paths;
+use crate::state::{format_time, play_item_at, use_player_state, MediaKind, NavSection};
+use dioxus::prelude::*;
 use dioxus_blitzplay::PlayerContext;
 use dioxus_components::badge::{Badge, BadgeVariant};
 use dioxus_components::progress::Progress;
@@ -65,15 +65,8 @@ pub fn HomeHub() -> Element {
                             class: "vlc-resume-card",
                             r#type: "button",
                             onclick: move |_| {
-                                state.active_index.set(idx);
                                 let resume_s = (f64::from(item.duration_secs) * item.resume_pct / 100.0).round();
-                                state.position_secs.set(resume_s);
-                                state.is_playing.set(true);
-                                state.stage_visible.set(true);
-                                if let Some(eng) = engine {
-                                    eng.seek(resume_s);
-                                    eng.play();
-                                }
+                                play_item_at(state, engine, idx, Some(resume_s));
                             },
                             div { class: "vlc-resume-thumb",
                                 div { class: "vlc-thumb-center-overlay",
@@ -120,12 +113,7 @@ pub fn HomeHub() -> Element {
                             class: "vlc-album-card",
                             r#type: "button",
                             onclick: move |_| {
-                                state.active_index.set(idx);
-                                state.position_secs.set(0.0);
-                                state.is_playing.set(true);
-                                if let Some(eng) = engine {
-                                    eng.play();
-                                }
+                                play_item_at(state, engine, idx, None);
                             },
                             div { class: "vlc-album-art",
                                 Disc3 { size: "34px" }
@@ -166,7 +154,7 @@ pub fn HomeHub() -> Element {
                                         class: "vlc-btn-accent vlc-dropzone-primary-btn",
                                         r#type: "button",
                                         "data-testid": "dropzone-browse-files",
-                                        onclick: move |_| crate::components::topbar::open_native_media_dialog(state),
+                                        onclick: move |_| crate::components::topbar::open_native_media_dialog(state, engine),
                                         FolderOpen { size: "14px" }
                                         span { "Browse Files" }
                                     }
@@ -184,16 +172,12 @@ pub fn HomeHub() -> Element {
                                             multiple: true,
                                             accept: "video/*,audio/*,.mkv,.mp4,.webm,.mov,.avi,.mp3,.flac,.wav,.ogg,.srt,.vtt,.ass",
                                             onchange: move |evt| {
-                                                let files: Vec<String> = evt
+                                                let paths: Vec<PathBuf> = evt
                                                     .files()
                                                     .into_iter()
-                                                    .map(|f| f.name())
+                                                    .map(|f| f.path())
                                                     .collect();
-                                                if let (Some(eng), Some(first)) = (engine, files.first()) {
-                                                    eng.load(MediaSource::LocalFile(PathBuf::from(first)));
-                                                    eng.play();
-                                                }
-                                                state.ingest_local_files(files);
+                                                open_and_play_paths(state, engine, paths);
                                             },
                                         }
                                         FolderOpen { size: "14px" }
