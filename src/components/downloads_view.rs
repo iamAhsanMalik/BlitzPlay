@@ -164,7 +164,7 @@ pub fn DownloadsView() -> Element {
                                 raw
                             };
 
-                            if let Some(eng) = engine {
+                            if let Some(eng) = engine.filter(|_| !cfg!(target_arch = "wasm32")) {
                                 let out_dir = PathBuf::from(state.settings.read().record_dir.clone());
                                 eng.start_download(DownloadRequest {
                                     url: url.clone(),
