@@ -3,8 +3,28 @@ name: Rust CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "LICENSE*"
+      - "playwright/**"
+      - ".github/workflows/pages.yml"
+      - ".github/workflows/playwright.yml"
+      - ".github/workflows/web.yml"
+      - ".github/workflows/native-bundle.yml"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "LICENSE*"
+      - "playwright/**"
+      - ".github/workflows/pages.yml"
+      - ".github/workflows/playwright.yml"
+      - ".github/workflows/web.yml"
+      - ".github/workflows/native-bundle.yml"
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -12,27 +32,56 @@ concurrency:
 
 jobs:
   check-and-test:
+    if: github.event.pull_request.draft != true
+    name: Format, Clippy (Web/Desktop/Native) & Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Install Linux desktop dependencies
+      - name: Install Linux desktop & Blitz native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev libxdo-dev
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev libxdo-dev \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+            libxi-dev libxrandr-dev libvulkan-dev libfontconfig1-dev \
+            libssl-dev pkg-config
       - uses: DioxusLabs/dioxus-ci/actions/setup-dioxus@v0.1.0
         with:
           toolchain: 1.98.1
           components: rustfmt, clippy
-          targets: wasm32-unknown-unknown
+          targets: x86_64-unknown-linux-gnu,wasm32-unknown-unknown
           cache: "false"
+      - name: Rustfmt (fail fast)
+        run: cargo fmt --all -- --check
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           cache-all-crates: "true"
-      - name: Format check
-        run: cargo fmt --all -- --check
-      - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+          cache-on-failure: "true"
+      - name: Clippy (All Targets, Web, Desktop, Native)
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo clippy --target wasm32-unknown-unknown --features web -- -D warnings
+          cargo clippy --features desktop -- -D warnings
+          cargo clippy --features native -- -D warnings
       - name: Unit & SSR tests
         run: cargo test
-      - name: Check Web target
-        run: cargo check --target wasm32-unknown-unknown --features web
+
+  android-check:
+    if: github.event.pull_request.draft != true
+    name: Android Target Check (non-blocking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: android-check
+          cache-all-crates: "true"
+          cache-on-failure: "true"
+      - name: Check Android target compilation
+        run: cargo check --target aarch64-linux-android
