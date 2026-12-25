@@ -16,11 +16,12 @@ pub fn ConeMenu() -> Element {
         div {
             class: "vlc-menu-clickaway",
             onclick: move |_| state.cone_menu_open.set(false),
-            div {
-                class: "vlc-cone-menu",
-                "data-testid": "vlc-cone-menu",
-                role: "menu",
-                onclick: move |evt| evt.stop_propagation(),
+        }
+        div {
+            class: "vlc-cone-menu",
+            "data-testid": "vlc-cone-menu",
+            role: "menu",
+            onclick: move |evt| evt.stop_propagation(),
 
                 div { class: "vlc-menu-group-label", "Media & Playback" }
                 button {
@@ -175,9 +176,8 @@ pub fn ConeMenu() -> Element {
                         state.onboarding_open.set(true);
                         state.cone_menu_open.set(false);
                     },
-                    Sparkles { size: "14px" }
-                    span { class: "vlc-menu-text", "Welcome Setup Wizard" }
-                }
+                Sparkles { size: "14px" }
+                span { class: "vlc-menu-text", "Welcome Setup Wizard" }
             }
         }
     }

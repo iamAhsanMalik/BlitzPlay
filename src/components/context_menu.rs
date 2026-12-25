@@ -21,12 +21,13 @@ pub fn ContextMenu() -> Element {
         div {
             class: "vlc-menu-clickaway",
             onclick: move |_| state.context_menu_open.set(false),
-            div {
-                class: "vlc-context-menu",
-                "data-testid": "vlc-context-menu",
-                role: "menu",
-                style: "{pos_style}",
-                onclick: move |evt| evt.stop_propagation(),
+        }
+        div {
+            class: "vlc-context-menu",
+            "data-testid": "vlc-context-menu",
+            role: "menu",
+            style: "{pos_style}",
+            onclick: move |evt| evt.stop_propagation(),
 
                 button {
                     class: "vlc-menu-row",
@@ -163,10 +164,9 @@ pub fn ContextMenu() -> Element {
                         state.stage_mode.set(next);
                         state.context_menu_open.set(false);
                     },
-                    Maximize2 { size: "14px" }
-                    span { class: "vlc-menu-text", "Toggle Fullscreen" }
-                    span { class: "vlc-menu-kbd vlc-mono", "F" }
-                }
+                Maximize2 { size: "14px" }
+                span { class: "vlc-menu-text", "Toggle Fullscreen" }
+                span { class: "vlc-menu-kbd vlc-mono", "F" }
             }
         }
     }

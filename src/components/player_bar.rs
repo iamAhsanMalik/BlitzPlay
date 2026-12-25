@@ -12,6 +12,9 @@ use dioxus_icons::lucide::{
 #[component]
 pub fn PlayerBar() -> Element {
     let mut state = use_player_state();
+    let mut vol_scrubbing = use_signal(|| false);
+    let mut seek_scrubbing = use_signal(|| false);
+    let mut seek_bar_width = use_signal(|| 420.0_f64);
     let current = state.current_item();
     let playing = (state.is_playing)();
     let pos = (state.position_secs)();
@@ -27,6 +30,14 @@ pub fn PlayerBar() -> Element {
         .get((state.active_profile_idx)())
         .cloned()
         .unwrap_or_else(|| profiles[0].clone());
+    // Blitz (dioxus-native) does not dispatch pointer-drag `oninput` on transparent
+    // `<input type="range">` overlays. Pass pointer events through to the host box
+    // on `native` so pointer scrubbing handles clicks and drags seamlessly.
+    let range_overlay_class = if cfg!(feature = "native") {
+        "vlc-range-overlay vlc-range-overlay-native-passthrough"
+    } else {
+        "vlc-range-overlay"
+    };
 
     let render_control = move |ctrl: PlayerControlId| -> Element {
         match ctrl {
@@ -280,7 +291,33 @@ pub fn PlayerBar() -> Element {
                 span { class: "vlc-bidi-ltr vlc-seek-time vlc-mono", "data-testid": "player-timecode",
                     "{format_time(pos as u32)}"
                 }
-                div { class: "vlc-jux-seek-bar",
+                div {
+                    class: "vlc-jux-seek-bar",
+                    onmounted: move |evt| {
+                        spawn(async move {
+                            if let Ok(rect) = evt.get_client_rect().await {
+                                let w = rect.width();
+                                if w > 20.0 {
+                                    seek_bar_width.set(w);
+                                }
+                            }
+                        });
+                    },
+                    onmousedown: move |evt| {
+                        seek_scrubbing.set(true);
+                        let w = (seek_bar_width)().max(1.0);
+                        let ratio = (evt.element_coordinates().x / w).clamp(0.0, 1.0);
+                        state.seek(ratio * dur);
+                    },
+                    onmousemove: move |evt| {
+                        if (seek_scrubbing)() {
+                            let w = (seek_bar_width)().max(1.0);
+                            let ratio = (evt.element_coordinates().x / w).clamp(0.0, 1.0);
+                            state.seek(ratio * dur);
+                        }
+                    },
+                    onmouseup: move |_| seek_scrubbing.set(false),
+                    onmouseleave: move |_| seek_scrubbing.set(false),
                     div {
                         class: "vlc-jux-seek-fill",
                         style: "width: {pct:.2}%;",
@@ -298,7 +335,7 @@ pub fn PlayerBar() -> Element {
                         }
                     }
                     input {
-                        class: "vlc-range-overlay",
+                        class: "{range_overlay_class}",
                         r#type: "range",
                         min: "0",
                         max: "{current.duration_secs}",
@@ -333,10 +370,25 @@ pub fn PlayerBar() -> Element {
                         },
                         if vol <= 0.1 { VolumeX { size: "14px" } } else { Volume2 { size: "14px" } }
                     }
-                    div { class: "vlc-cone-vol-slider-box", "data-testid": "cone-volume-slider",
+                    div {
+                        class: "vlc-cone-vol-slider-box",
+                        "data-testid": "cone-volume-slider",
+                        onmousedown: move |evt| {
+                            vol_scrubbing.set(true);
+                            let ratio = (evt.element_coordinates().x / 88.0).clamp(0.0, 1.0);
+                            state.set_volume((ratio * max_vol).round());
+                        },
+                        onmousemove: move |evt| {
+                            if (vol_scrubbing)() {
+                                let ratio = (evt.element_coordinates().x / 88.0).clamp(0.0, 1.0);
+                                state.set_volume((ratio * max_vol).round());
+                            }
+                        },
+                        onmouseup: move |_| vol_scrubbing.set(false),
+                        onmouseleave: move |_| vol_scrubbing.set(false),
                         ConeVolumeSvg { volume_pct: vol, bar_style }
                         input {
-                            class: "vlc-range-overlay",
+                            class: "{range_overlay_class}",
                             r#type: "range",
                             min: "0",
                             max: "{max_vol as u32}",
