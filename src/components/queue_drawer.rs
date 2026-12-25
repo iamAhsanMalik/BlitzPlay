@@ -1,5 +1,6 @@
 use crate::state::{
-    format_time, use_player_state, BookmarkItem, MediaKind, PlaybackEngine, RepeatMode,
+    format_time, play_item_at, use_player_state, BookmarkItem, MediaKind, PlaybackEngine,
+    RepeatMode,
 };
 use dioxus::prelude::*;
 use dioxus_blitzplay::PlayerContext;
@@ -59,9 +60,7 @@ pub fn QueueDrawer() -> Element {
                     key: "dnd-q-{item.id}-{idx}",
                     class: if is_active { "vlc-dnd-queue-row vlc-dnd-queue-active" } else { "vlc-dnd-queue-row" },
                     onclick: move |_| {
-                        state.active_index.set(idx);
-                        state.position_secs.set(0.0);
-                        state.is_playing.set(true);
+                        play_item_at(state, engine, idx, None);
                     },
                     span { class: "vlc-dnd-queue-icon",
                         if is_active {

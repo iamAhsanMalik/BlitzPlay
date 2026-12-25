@@ -1,4 +1,4 @@
-use crate::state::{use_player_state, NavSection, PlaybackEngine, StageMode};
+use crate::state::{toggle_play_current, use_player_state, NavSection, StageMode};
 use dioxus::prelude::*;
 use dioxus_blitzplay::PlayerContext;
 use dioxus_icons::lucide::{
@@ -69,10 +69,7 @@ pub fn ConeMenu() -> Element {
                 class: "vlc-menu-row",
                 r#type: "button",
                 onclick: move |_| {
-                    state.toggle_play();
-                    if let Some(eng) = engine {
-                        eng.toggle_play();
-                    }
+                    toggle_play_current(state, engine);
                     let label = if (state.is_playing)() { "Play" } else { "Pause" };
                     state.show_osd("Space", label);
                     state.cone_menu_open.set(false);
