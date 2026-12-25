@@ -70,7 +70,7 @@ test.describe("VLC UI shell & flows", () => {
     await page.getByRole("tab", { name: "Video Effects" }).click();
     await expect(page.getByTestId("video-fx-reset-btn")).toBeVisible();
     await page.getByRole("tab", { name: "Spatializer" }).click();
-    await expect(page.getByRole("switch", { name: "Enable Spatializer" })).toBeVisible();
+    await expect(page.getByText("Room Spatializer")).toBeVisible();
 
     await page.getByTestId("player-btn-subtitles").click();
     const subPanel = page.getByTestId("subtitles-panel");
@@ -91,18 +91,19 @@ test.describe("VLC UI shell & flows", () => {
 
     await page.getByTestId("global-search-trigger").click();
     await expect(page.getByTestId("command-palette")).toBeVisible();
-    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Close search" }).click();
     await expect(page.getByTestId("command-palette")).toBeHidden();
 
     await page.getByTestId("vlc-cone-menu-btn").click();
     await expect(page.getByTestId("vlc-cone-menu")).toBeVisible();
-    await page.getByText("Customize Player...").click();
+    await page.getByTestId("vlc-cone-menu").getByText("Customize Player...").click();
     await expect(page.getByTestId("customize-player-modal")).toBeVisible();
     await page.getByTestId("profile-pill-movies").click();
-    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Close Customize Player" }).click();
+    await expect(page.getByTestId("customize-player-modal")).toBeHidden();
 
     await page.getByTestId("vlc-cone-menu-btn").click();
-    await page.getByText("Welcome Setup Wizard").click();
+    await page.getByTestId("vlc-cone-menu").getByText("Welcome Setup Wizard").click();
     const wizard = page.getByTestId("onboarding-wizard");
     await expect(wizard).toBeVisible();
     await wizard.getByRole("button", { name: "Continue" }).click();

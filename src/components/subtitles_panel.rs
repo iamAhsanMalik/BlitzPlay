@@ -133,7 +133,7 @@ pub fn SubtitlesPanel() -> Element {
                         }
 
                         // Scrollable language selector (scales cleanly to 30+ tracks)
-                        div { class: "vlc-sub-track-list", role: "listbox",
+                        div { class: "vlc-sub-track-list", role: "group", aria_label: "Subtitle languages",
                             if is_custom_file {
                                 div { class: "vlc-sub-track-row vlc-sub-track-active",
                                     span { class: "vlc-sub-code vlc-mono", "EXT" }

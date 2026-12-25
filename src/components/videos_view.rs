@@ -110,6 +110,7 @@ pub fn VideosView() -> Element {
                     button {
                         r#type: "button",
                         "data-testid": "videos-view-grid",
+                        aria_label: "Grid view",
                         class: if view_mode() == VideoViewMode::Grid { "vlc-seg-btn vlc-seg-btn-active" } else { "vlc-seg-btn" },
                         onclick: move |_| view_mode.set(VideoViewMode::Grid),
                         LayoutGrid { size: "14px" }
@@ -117,6 +118,7 @@ pub fn VideosView() -> Element {
                     button {
                         r#type: "button",
                         "data-testid": "videos-view-table",
+                        aria_label: "Table view",
                         class: if view_mode() == VideoViewMode::Table { "vlc-seg-btn vlc-seg-btn-active" } else { "vlc-seg-btn" },
                         onclick: move |_| view_mode.set(VideoViewMode::Table),
                         Table { size: "14px" }
