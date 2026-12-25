@@ -12,7 +12,7 @@ test("renders VLC shell, switches sections, toggles playback and panels", async 
   await expect(page.getByRole("heading", { name: "Videos" })).toBeVisible();
 
   // Toggle Play / Pause in the bottom player bar
-  const playBtn = page.getByRole("button", { name: /Play|Pause/ });
+  const playBtn = page.getByRole("button", { name: /^(Play|Pause)$/ });
   await playBtn.click();
 
   // Open 10-band Equalizer floating panel
