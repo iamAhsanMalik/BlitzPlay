@@ -1,4 +1,3 @@
-use crate::components::icons::ConeVolumeSvg;
 use crate::state::{
     format_time, use_player_state, BookmarkItem, PlaybackEngine, PlayerControlId, StageMode,
 };
@@ -16,6 +15,8 @@ pub fn PlayerBar() -> Element {
     let mut state = use_player_state();
     let engine = try_use_context::<PlayerContext>();
     let mut vol_scrubbing = use_signal(|| false);
+    let mut last_nonzero_vol = use_signal(|| 100.0_f64);
+    let mut vol_bar_width = use_signal(|| 96.0_f64);
     let mut seek_scrubbing = use_signal(|| false);
     let mut seek_bar_width = use_signal(|| 420.0_f64);
     let current = state.current_item();
@@ -88,7 +89,7 @@ pub fn PlayerBar() -> Element {
                             eng.toggle_play();
                         }
                     },
-                    if playing { Pause { size: "15px" } } else { Play { size: "15px" } }
+                    if playing { Pause { size: "16px" } } else { Play { size: "16px" } }
                 }
             },
             PlayerControlId::Fwd10 => rsx! {
@@ -410,25 +411,45 @@ pub fn PlayerBar() -> Element {
             div { class: "vlc-right-controls",
                 div { class: "vlc-cone-vol-wrap",
                     button {
-                        class: "vlc-icon-btn",
+                        class: "vlc-icon-btn vlc-vol-mute-btn",
                         r#type: "button",
-                        aria_label: "Mute toggle",
+                        aria_label: if vol <= 0.1 { "Unmute" } else { "Mute" },
+                        title: if vol <= 0.1 { "Unmute (M)" } else { "Mute (M)" },
                         onclick: move |_| {
-                            let next = if (state.volume_pct)() > 0.0 { 0.0 } else { 100.0 };
+                            let next = if (state.volume_pct)() > 0.1 {
+                                last_nonzero_vol.set((state.volume_pct)());
+                                0.0
+                            } else {
+                                (last_nonzero_vol)().max(10.0)
+                            };
                             state.set_volume(next);
                             if let Some(eng) = engine {
                                 eng.set_volume(next);
                             }
                         },
-                        if vol <= 0.1 { VolumeX { size: "14px" } } else { Volume2 { size: "14px" } }
+                        if vol <= 0.1 { VolumeX { size: "15px" } } else { Volume2 { size: "15px" } }
                     }
                     div {
                         class: "vlc-cone-vol-slider-box",
                         "data-testid": "cone-volume-slider",
+                        onmounted: move |evt| {
+                            spawn(async move {
+                                if let Ok(rect) = evt.get_client_rect().await {
+                                    let w = rect.width();
+                                    if w > 24.0 {
+                                        vol_bar_width.set(w);
+                                    }
+                                }
+                            });
+                        },
                         onmousedown: move |evt| {
                             vol_scrubbing.set(true);
-                            let ratio = (evt.element_coordinates().x / 88.0).clamp(0.0, 1.0);
+                            let w = (vol_bar_width)().max(1.0);
+                            let ratio = (evt.element_coordinates().x / w).clamp(0.0, 1.0);
                             let next = (ratio * max_vol).round();
+                            if next > 0.1 {
+                                last_nonzero_vol.set(next);
+                            }
                             state.set_volume(next);
                             if let Some(eng) = engine {
                                 eng.set_volume(next);
@@ -436,8 +457,12 @@ pub fn PlayerBar() -> Element {
                         },
                         onmousemove: move |evt| {
                             if (vol_scrubbing)() {
-                                let ratio = (evt.element_coordinates().x / 88.0).clamp(0.0, 1.0);
+                                let w = (vol_bar_width)().max(1.0);
+                                let ratio = (evt.element_coordinates().x / w).clamp(0.0, 1.0);
                                 let next = (ratio * max_vol).round();
+                                if next > 0.1 {
+                                    last_nonzero_vol.set(next);
+                                }
                                 state.set_volume(next);
                                 if let Some(eng) = engine {
                                     eng.set_volume(next);
@@ -446,7 +471,63 @@ pub fn PlayerBar() -> Element {
                         },
                         onmouseup: move |_| vol_scrubbing.set(false),
                         onmouseleave: move |_| vol_scrubbing.set(false),
-                        ConeVolumeSvg { volume_pct: vol, bar_style }
+                        onwheel: move |evt| {
+                            evt.prevent_default();
+                            let dy = evt.delta().strip_units().y;
+                            let step = if dy < 0.0 { 5.0 } else { -5.0 };
+                            let next = ((state.volume_pct)() + step).clamp(0.0, max_vol).round();
+                            if next > 0.1 {
+                                last_nonzero_vol.set(next);
+                            }
+                            state.set_volume(next);
+                            if let Some(eng) = engine {
+                                eng.set_volume(next);
+                            }
+                        },
+                        if bar_style {
+                            div { class: "vlc-vol-flat-track",
+                                div {
+                                    class: if vol > 150.0 {
+                                        "vlc-vol-flat-fill vlc-vol-danger"
+                                    } else if vol > 100.0 {
+                                        "vlc-vol-flat-fill vlc-vol-boost"
+                                    } else {
+                                        "vlc-vol-flat-fill"
+                                    },
+                                    style: "width: {(vol / max_vol * 100.0).clamp(0.0, 100.0):.1}%;",
+                                }
+                                div {
+                                    class: "vlc-vol-unity-tick",
+                                    style: "left: {(100.0 / max_vol * 100.0):.1}%;",
+                                }
+                            }
+                        } else {
+                            div { class: "vlc-vol-ramp",
+                                for i in 1..=12usize {
+                                    {
+                                        let bar_pct = (i as f64 / 12.0) * max_vol;
+                                        let active = vol + 0.5 >= bar_pct;
+                                        let height_px = 6 + (i - 1) * 16 / 11;
+                                        let zone_class = if !active {
+                                            "vlc-vol-ramp-bar"
+                                        } else if bar_pct > 150.0 {
+                                            "vlc-vol-ramp-bar vlc-vol-ramp-danger"
+                                        } else if bar_pct > 100.0 {
+                                            "vlc-vol-ramp-bar vlc-vol-ramp-boost"
+                                        } else {
+                                            "vlc-vol-ramp-bar vlc-vol-ramp-normal"
+                                        };
+                                        rsx! {
+                                            span {
+                                                key: "vb-{i}",
+                                                class: "{zone_class}",
+                                                style: "height: {height_px}px;",
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         input {
                             class: "{range_overlay_class}",
                             r#type: "range",
@@ -457,6 +538,9 @@ pub fn PlayerBar() -> Element {
                             aria_label: "Volume level",
                             oninput: move |evt| {
                                 if let Ok(v) = evt.value().parse::<f64>() {
+                                    if v > 0.1 {
+                                        last_nonzero_vol.set(v);
+                                    }
                                     state.set_volume(v);
                                     if let Some(eng) = engine {
                                         eng.set_volume(v);
@@ -465,7 +549,16 @@ pub fn PlayerBar() -> Element {
                             },
                         }
                     }
-                    span { class: "vlc-bidi-ltr vlc-vol-readout vlc-mono", "{vol:.0}%" }
+                    span {
+                        class: if vol > 150.0 {
+                            "vlc-bidi-ltr vlc-vol-readout vlc-mono vlc-vol-text-danger"
+                        } else if vol > 100.0 {
+                            "vlc-bidi-ltr vlc-vol-readout vlc-mono vlc-vol-text-boost"
+                        } else {
+                            "vlc-bidi-ltr vlc-vol-readout vlc-mono"
+                        },
+                        "{vol:.0}%"
+                    }
                 }
 
                 for ctrl in active_prof.right.iter().copied() {
