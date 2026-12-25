@@ -1,0 +1,182 @@
+/* ==========================================================================
+   Blitz Native (0.3.0-beta.8) Compatibility & Frameless Window Polish
+   Full engineering report: docs/BLITZ_COMPATIBILITY_REPORT.md
+   ========================================================================== */
+
+/* 1. Global border-box reset (Blitz/Taffy defaults buttons & flex items to content-box) */
+.vlc-root,
+.vlc-root *,
+.vlc-root *::before,
+.vlc-root *::after {
+  box-sizing: border-box;
+}
+
+/* Subtle 1px frame on frameless desktop/Blitz windows */
+.vlc-root {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* 2. Topbar search pill vertical clearance */
+.vlc-search-pill {
+  height: 30px;
+  max-height: 30px;
+  padding: 0 10px;
+  line-height: 1;
+}
+
+/* 3. Cone & Context menus: sibling z-index above clickaway + prevent shortcut overflow */
+.vlc-cone-menu,
+.vlc-context-menu {
+  z-index: 86;
+  width: 280px;
+  max-width: calc(100vw - 24px);
+  overflow: hidden;
+}
+
+.vlc-menu-row {
+  width: 100%;
+  min-width: 0;
+}
+
+.vlc-menu-row > span:first-of-type {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vlc-menu-kbd {
+  flex-shrink: 0;
+  margin-left: 12px;
+}
+
+/* 4. Continue Watching cards: prevent Taffy flex-column <button> collapse in CSS Grid */
+.vlc-resume-card {
+  min-height: 206px;
+  width: 100%;
+}
+
+.vlc-resume-thumb {
+  flex-shrink: 0;
+  min-height: 124px;
+  width: 100%;
+}
+
+.vlc-resume-body {
+  flex: 1 1 auto;
+  width: 100%;
+}
+
+/* 5. Settings sidebar: prevent active/hover button width overflow */
+.vlc-settings-nav {
+  overflow-x: hidden;
+}
+
+.vlc-set-nav-item {
+  width: 100%;
+  max-width: 100%;
+}
+
+/* 6. Queue drawer: wider panel, single-line toolbar chips, Up/Down reorder buttons */
+.vlc-drawer {
+  width: 356px;
+  min-width: 356px;
+}
+
+.vlc-drawer-toolbar {
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.vlc-mini-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.vlc-drawer-hint {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.vlc-dnd-queue-row {
+  gap: 8px;
+  min-width: 0;
+}
+
+.vlc-dnd-queue-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.vlc-dnd-queue-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  margin-left: 4px;
+}
+
+.vlc-dnd-move-btn {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--vlc-text-muted);
+  cursor: pointer;
+  padding: 0;
+}
+
+.vlc-dnd-move-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--vlc-text);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.vlc-dnd-move-btn:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+/* 7. Blitz native range passthrough so pointer scrubbing hits the slider host box */
+.vlc-range-overlay-native-passthrough {
+  pointer-events: none;
+}
+
+.vlc-jux-seek-bar,
+.vlc-cone-vol-slider-box {
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 8. Frameless resize handles: non-zero alpha so Blitz hit-tester includes them */
+.vlc-resize-handle {
+  background: rgba(0, 0, 0, 0.001);
+}
+
+.vlc-resize-n,
+.vlc-resize-s {
+  left: 14px;
+  right: 14px;
+  height: 7px;
+}
+
+.vlc-resize-w,
+.vlc-resize-e {
+  top: 14px;
+  bottom: 14px;
+  width: 7px;
+}
+
+.vlc-resize-nw,
+.vlc-resize-ne,
+.vlc-resize-sw,
+.vlc-resize-se {
+  width: 14px;
+  height: 14px;
+}

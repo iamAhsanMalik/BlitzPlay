@@ -23,11 +23,25 @@ pub fn LibrarySidebar() -> Element {
         NavSection::Settings,
     ];
 
+    #[cfg(all(feature = "native", not(feature = "desktop")))]
+    let native_win = dioxus::native::use_window();
+
     rsx! {
         aside {
             class: if collapsed { "vlc-sidebar vlc-sidebar-collapsed" } else { "vlc-sidebar" },
             "data-testid": "vlc-sidebar",
+            onmousedown: move |_| {
+                #[cfg(feature = "desktop")]
+                {
+                    dioxus::desktop::window().drag();
+                }
+                #[cfg(all(feature = "native", not(feature = "desktop")))]
+                {
+                    let _ = native_win.drag_window();
+                }
+            },
             nav { aria_label: "Library navigation", class: "vlc-sidebar-nav",
+                onmousedown: move |evt| evt.stop_propagation(),
                 for section in sections {
                     button {
                         key: "{section.label()}",
@@ -60,6 +74,7 @@ pub fn LibrarySidebar() -> Element {
                             button {
                                 key: "pin-{folder}",
                                 class: "vlc-nav-item vlc-pin-item",
+                        onmousedown: move |evt| evt.stop_propagation(),
                                 r#type: "button",
                                 onclick: move |_| {
                                     state.active_folder.set(folder.clone());

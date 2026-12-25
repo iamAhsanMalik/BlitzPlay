@@ -80,6 +80,7 @@ pub fn App() -> Element {
     rsx! {
         document::Stylesheet { href: dioxus_components::THEME }
         document::Stylesheet { href: asset!("/assets/vlc.css") }
+        document::Stylesheet { href: asset!("/assets/blitz-compat.css") }
         div {
             class: if hide_ui { "vlc-shell vlc-root vlc-ui-hidden" } else { "vlc-shell vlc-root" },
             "data-testid": "vlc-root",
@@ -326,6 +327,8 @@ pub fn App() -> Element {
                 }
             }
 
+            WindowResizeHandles {}
+
             if hide_ui {
                 div { class: "vlc-hide-ui-stage",
                     VideoStage {}
@@ -337,8 +340,7 @@ pub fn App() -> Element {
                     }
                 }
             } else if (state.mini_player)() {
-                WindowResizeHandles {}
-            TopBar {}
+                TopBar {}
                 VideoStage {}
             } else {
                 TopBar {}

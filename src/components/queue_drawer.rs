@@ -5,7 +5,9 @@ use dioxus::prelude::*;
 use dioxus_components::badge::{Badge, BadgeVariant};
 use dioxus_components::drag_and_drop_list::DragAndDropList;
 use dioxus_components::tabs::{TabContent, TabList, TabTrigger, Tabs};
-use dioxus_icons::lucide::{Bookmark, BookmarkPlus, Film, Music, Play, Repeat, Shuffle, Trash2, X};
+use dioxus_icons::lucide::{
+    Bookmark, BookmarkPlus, ChevronDown, ChevronUp, Film, Music, Play, Repeat, Shuffle, Trash2, X,
+};
 
 const CHAPTERS: [(&str, u32, u32); 4] = [
     ("Opening Sequence", 0, 135),
@@ -23,6 +25,7 @@ pub fn QueueDrawer() -> Element {
 
     let mut bookmark_note = use_signal(String::new);
     let items = state.library.read().clone();
+    let total_items = items.len();
     let active_idx = (state.active_index)();
     let current = state.current_item();
     let shuffle = (state.queue_shuffle)();
@@ -47,6 +50,8 @@ pub fn QueueDrawer() -> Element {
             let is_video = item.kind == MediaKind::Video;
             let title = item.title.clone();
             let meta = format!("{} · {}", item.resolution, format_time(item.duration_secs));
+            let can_move_up = idx > 0;
+            let can_move_down = idx + 1 < total_items;
             rsx! {
                 div {
                     key: "dnd-q-{item.id}-{idx}",
@@ -68,6 +73,53 @@ pub fn QueueDrawer() -> Element {
                     div { class: "vlc-dnd-queue-text",
                         span { class: "vlc-dnd-queue-title", "{title}" }
                         span { class: "vlc-dnd-queue-meta vlc-mono", "{meta}" }
+                    }
+                    // Accessible click-to-reorder fallback for engines without HTML5 Drag-and-Drop (e.g. Blitz native)
+                    div { class: "vlc-dnd-queue-actions",
+                        button {
+                            class: "vlc-dnd-move-btn",
+                            r#type: "button",
+                            disabled: !can_move_up,
+                            aria_label: "Move item up in queue",
+                            title: "Move up",
+                            onclick: move |evt| {
+                                evt.stop_propagation();
+                                if idx > 0 {
+                                    let mut lib = state.library.write();
+                                    if idx < lib.len() {
+                                        lib.swap(idx, idx - 1);
+                                        let cur = (state.active_index)();
+                                        if cur == idx {
+                                            state.active_index.set(idx - 1);
+                                        } else if cur == idx - 1 {
+                                            state.active_index.set(idx);
+                                        }
+                                    }
+                                }
+                            },
+                            ChevronUp { size: "12px" }
+                        }
+                        button {
+                            class: "vlc-dnd-move-btn",
+                            r#type: "button",
+                            disabled: !can_move_down,
+                            aria_label: "Move item down in queue",
+                            title: "Move down",
+                            onclick: move |evt| {
+                                evt.stop_propagation();
+                                let mut lib = state.library.write();
+                                if idx + 1 < lib.len() {
+                                    lib.swap(idx, idx + 1);
+                                    let cur = (state.active_index)();
+                                    if cur == idx {
+                                        state.active_index.set(idx + 1);
+                                    } else if cur == idx + 1 {
+                                        state.active_index.set(idx);
+                                    }
+                                }
+                            },
+                            ChevronDown { size: "12px" }
+                        }
                     }
                 }
             }
@@ -137,7 +189,7 @@ pub fn QueueDrawer() -> Element {
 
                         // Compact Queue Controls
                         div { class: "vlc-drawer-toolbar",
-                            div { style: "display: flex; gap: 6px;",
+                            div { style: "display: flex; gap: 6px; flex-shrink: 0;",
                                 button {
                                     r#type: "button",
                                     class: if shuffle { "vlc-mini-btn vlc-chip-active" } else { "vlc-mini-btn" },
@@ -156,7 +208,7 @@ pub fn QueueDrawer() -> Element {
                                     span { "{repeat.label()}" }
                                 }
                             }
-                            span { class: "vlc-drawer-hint", "Drag to reorder" }
+                            span { class: "vlc-drawer-hint", "Reorder" }
                         }
 
                         // Real dioxus-ui DragAndDropList
