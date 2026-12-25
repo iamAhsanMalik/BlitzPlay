@@ -16,6 +16,9 @@ dioxus-native = { version = "=0.8.0-alpha.4", optional = true, features = ["comp
 tracing = { version = "0.1", features = ["std", "release_max_level_warn"] }
 rfd = { version = "0.17", optional = true }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+gloo-timers = { version = "0.3", features = ["futures"] }
+
 [dev-dependencies]
 dioxus-ssr = "=0.8.0-alpha.4"
 

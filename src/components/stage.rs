@@ -19,8 +19,12 @@ pub fn MainStage() -> Element {
     let stage_open = (state.stage_visible)();
     let is_settings = section == NavSection::Settings;
 
+    // Keying the scroll container by active section resets scrollTop to 0
+    // cleanly across both Web and Blitz Native whenever the user switches views.
     rsx! {
-        main { class: "vlc-stage",
+        main {
+            key: "stage-{section.label()}",
+            class: "vlc-stage",
             div { class: "vlc-stage-header",
                 div { class: "vlc-stage-title-row",
                     h1 { class: "vlc-stage-title", "{section.label()}" }
