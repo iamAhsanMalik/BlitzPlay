@@ -146,11 +146,15 @@ pub fn VideosView() -> Element {
                                         eng.play();
                                     }
                                 },
-                                Badge { variant: BadgeVariant::Primary, "{item.resolution}" }
-                                span { class: "vlc-resume-play-badge",
-                                    Play { size: "14px" }
+                                div { class: "vlc-thumb-center-overlay",
+                                    span { class: "vlc-resume-play-badge",
+                                        Play { size: "15px" }
+                                    }
                                 }
-                                span { class: "vlc-bidi-ltr vlc-duration-pill", "{format_time(item.duration_secs)}" }
+                                div { class: "vlc-thumb-corner-row",
+                                    Badge { variant: BadgeVariant::Primary, "{item.resolution}" }
+                                    span { class: "vlc-bidi-ltr vlc-duration-pill", "{format_time(item.duration_secs)}" }
+                                }
                             }
                             div { class: "vlc-media-meta",
                                 span { class: "vlc-media-title", "{item.title}" }

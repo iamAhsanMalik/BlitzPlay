@@ -1,6 +1,6 @@
 /* ==========================================================================
-   Blitz Native (0.3.0-beta.8) Compatibility & Frameless Window Polish
-   Full engineering report: docs/BLITZ_COMPATIBILITY_REPORT.md
+   Blitz Native (0.3.0-beta.7) Compatibility & Frameless Window Polish
+   Full engineering reports: docs/BLITZ_LIMITATIONS.md & docs/BLITZ_COMPATIBILITY_REPORT.md
    ========================================================================== */
 
 /* 1. Global border-box reset (Blitz/Taffy defaults buttons & flex items to content-box) */
@@ -30,7 +30,9 @@
   z-index: 86;
   width: 280px;
   max-width: calc(100vw - 24px);
-  overflow: hidden;
+  max-height: calc(100vh - 110px);
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .vlc-menu-row {
@@ -197,4 +199,227 @@
   width: 100%;
   height: 100%;
   z-index: 1;
+}
+
+/* 10. Videos & Album cards: prevent Taffy flex-column collapse in CSS Grid */
+.vlc-media-card {
+  min-height: 206px;
+  width: 100%;
+}
+
+.vlc-media-thumb {
+  position: relative;
+  flex-shrink: 0;
+  min-height: 124px;
+  width: 100%;
+  overflow: hidden;
+}
+
+.vlc-media-meta {
+  flex: 1 1 auto;
+  width: 100%;
+}
+
+.vlc-album-art {
+  flex-shrink: 0;
+  min-height: 120px;
+}
+
+/* 11. Center thumbnail Play badge dead-center without transform: translate(-50%, -50%) */
+.vlc-resume-thumb,
+.vlc-media-thumb {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 10px;
+  overflow: hidden;
+}
+
+.vlc-thumb-center-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.vlc-thumb-corner-row {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 8px;
+}
+
+.vlc-resume-play-badge {
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
+  padding: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
+}
+
+.vlc-resume-play-badge svg {
+  display: block;
+  flex-shrink: 0;
+  margin-left: 2px;
+}
+
+/* 12. PlayerBar Play/Pause & icon buttons: neutralize Blitz UA <button> padding: 1px 6px */
+.vlc-icon-btn,
+.vlc-player-bar .vlc-icon-btn {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  margin: 0;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+
+.vlc-icon-btn svg,
+.vlc-player-bar .vlc-icon-btn svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.vlc-play-btn,
+.vlc-player-bar .vlc-play-btn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  max-width: 36px;
+  max-height: 36px;
+  padding: 0;
+  margin: 0;
+  flex: 0 0 36px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+  background: linear-gradient(135deg, #ff8b2c 0%, var(--vlc-accent) 100%);
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(255, 107, 26, 0.34);
+  cursor: pointer;
+}
+
+.vlc-play-btn svg,
+.vlc-player-bar .vlc-play-btn svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+/* 13. Pure HTML/CSS Volume Ramp & Flat Bar (replaces SVG <clipPath> ignored by Blitz CSS) */
+.vlc-cone-vol-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.vlc-cone-vol-slider-box {
+  position: relative;
+  width: 96px;
+  height: 28px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 0;
+}
+
+.vlc-vol-ramp {
+  width: 100%;
+  height: 24px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 0 1px;
+}
+
+.vlc-vol-ramp-bar {
+  flex: 1 1 0;
+  min-width: 4px;
+  border-radius: 2px 2px 1px 1px;
+  background: var(--vlc-border-strong);
+  transition: background 0.1s ease;
+}
+
+.vlc-vol-ramp-normal {
+  background: #22b545;
+}
+
+.vlc-vol-ramp-boost {
+  background: #f0881a;
+}
+
+.vlc-vol-ramp-danger {
+  background: #e14b32;
+}
+
+.vlc-vol-flat-track {
+  position: relative;
+  width: 100%;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--vlc-border-strong);
+  overflow: hidden;
+}
+
+.vlc-vol-flat-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: #22b545;
+}
+
+.vlc-vol-flat-fill.vlc-vol-boost {
+  background: #f0881a;
+}
+
+.vlc-vol-flat-fill.vlc-vol-danger {
+  background: #e14b32;
+}
+
+.vlc-vol-unity-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.vlc-vol-readout {
+  min-width: 36px;
+  text-align: right;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--vlc-text-muted);
+}
+
+.vlc-vol-text-boost {
+  color: #f0881a;
+}
+
+.vlc-vol-text-danger {
+  color: #e14b32;
 }

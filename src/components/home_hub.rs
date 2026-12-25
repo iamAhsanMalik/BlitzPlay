@@ -76,12 +76,16 @@ pub fn HomeHub() -> Element {
                                 }
                             },
                             div { class: "vlc-resume-thumb",
-                                Badge { variant: BadgeVariant::Primary, "{item.resolution}" }
-                                span { class: "vlc-resume-play-badge",
-                                    Play { size: "14px" }
+                                div { class: "vlc-thumb-center-overlay",
+                                    span { class: "vlc-resume-play-badge",
+                                        Play { size: "15px" }
+                                    }
                                 }
-                                span { class: "vlc-bidi-ltr vlc-duration-pill",
-                                    "{format_time(item.duration_secs)}"
+                                div { class: "vlc-thumb-corner-row",
+                                    Badge { variant: BadgeVariant::Primary, "{item.resolution}" }
+                                    span { class: "vlc-bidi-ltr vlc-duration-pill",
+                                        "{format_time(item.duration_secs)}"
+                                    }
                                 }
                             }
                             div { class: "vlc-resume-progress",
@@ -133,14 +137,20 @@ pub fn HomeHub() -> Element {
                 }
             }
 
-            div { class: "vlc-hub-bottom-grid",
+            div { class: if is_playing { "vlc-hub-bottom-grid vlc-hub-bottom-single" } else { "vlc-hub-bottom-grid" },
                 div { class: "vlc-dropzone-card vlc-dropzone-enhanced", "data-testid": "quick-open-dropzone",
                     div { class: "vlc-dropzone-badge-icon",
                         Upload { size: "22px" }
                     }
                     div { class: "vlc-dropzone-copy",
                         span { class: "vlc-media-title", "Drop media files or browse locally" }
-                        span { class: "vlc-media-sub", "Drag videos, lossless audio, or external subtitles anywhere on the window" }
+                        span { class: "vlc-media-sub",
+                            if cfg!(all(feature = "native", not(feature = "desktop"))) {
+                                "Browse local videos, lossless audio, or external subtitles"
+                            } else {
+                                "Drag videos, lossless audio, or external subtitles anywhere on the window"
+                            }
+                        }
                     }
                     div { class: "vlc-dropzone-formats",
                         for fmt in SUPPORTED_FORMATS {
