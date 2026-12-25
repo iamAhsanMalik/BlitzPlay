@@ -217,7 +217,13 @@ pub fn PlayerBar() -> Element {
                     class: if (state.queue_open)() { "vlc-icon-btn vlc-icon-btn-active" } else { "vlc-icon-btn" },
                     r#type: "button",
                     aria_label: "Toggle Queue",
-                    onclick: move |_| state.queue_open.toggle(),
+                    onclick: move |_| {
+                        state.queue_open.toggle();
+                        if (state.queue_open)() {
+                            state.eq_open.set(false);
+                            state.subtitles_open.set(false);
+                        }
+                    },
                     ListVideo { size: "15px" }
                 }
             },
