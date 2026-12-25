@@ -384,7 +384,7 @@ impl Default for SettingsState {
             drop_late_frames: true,
             low_latency_stream: false,
             gpu_zero_copy: true,
-            record_dir: "~/Videos/VLC Recordings".to_string(),
+            record_dir: "~/Videos/BlitzPlay Recordings".to_string(),
             record_format: "MKV".to_string(),
             record_include_subs: true,
             ext_iptv: true,
@@ -572,6 +572,7 @@ pub enum DownloadStatus {
     Paused,
     Queued,
     Completed,
+    Failed,
 }
 
 impl DownloadStatus {
@@ -581,6 +582,7 @@ impl DownloadStatus {
             Self::Paused => "Paused",
             Self::Queued => "Queued",
             Self::Completed => "Completed",
+            Self::Failed => "Failed",
         }
     }
 }
@@ -599,6 +601,10 @@ pub struct DownloadJob {
     pub progress_pct: f64,
     pub embed_subs: bool,
     pub status: DownloadStatus,
+    pub segments: u8,
+    pub resumable: bool,
+    pub category: String,
+    pub added_at: String,
 }
 
 #[derive(Clone, Copy)]
@@ -661,6 +667,7 @@ pub struct PlayerState {
     pub drag_active: Signal<bool>,
     pub context_menu_pos: Signal<(f64, f64)>,
     pub downloads: Signal<Vec<DownloadJob>>,
+    pub dl_speed_limit_mbps: Signal<Option<u32>>,
 }
 
 impl PlayerState {
@@ -774,6 +781,10 @@ impl PlayerState {
                     progress_pct: 64.0,
                     embed_subs: true,
                     status: DownloadStatus::Downloading,
+                    segments: 8,
+                    resumable: true,
+                    category: "Video".to_string(),
+                    added_at: "14:18".to_string(),
                 },
                 DownloadJob {
                     id: "dl-2".to_string(),
@@ -788,6 +799,10 @@ impl PlayerState {
                     progress_pct: 100.0,
                     embed_subs: false,
                     status: DownloadStatus::Completed,
+                    segments: 4,
+                    resumable: true,
+                    category: "Audio".to_string(),
+                    added_at: "13:52".to_string(),
                 },
                 DownloadJob {
                     id: "dl-3".to_string(),
@@ -797,13 +812,18 @@ impl PlayerState {
                     quality: "1080p60".to_string(),
                     container: "MP4".to_string(),
                     size_label: "0 MB / 920 MB".to_string(),
-                    speed_label: "Waiting".to_string(),
+                    speed_label: "Queued".to_string(),
                     eta_label: "--:--".to_string(),
                     progress_pct: 0.0,
                     embed_subs: true,
                     status: DownloadStatus::Queued,
+                    segments: 8,
+                    resumable: true,
+                    category: "Video".to_string(),
+                    added_at: "14:21".to_string(),
                 },
             ]),
+            dl_speed_limit_mbps: Signal::new(None),
             drag_active: Signal::new(false),
             context_menu_pos: Signal::new((160.0, 120.0)),
         }
