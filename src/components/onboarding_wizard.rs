@@ -56,7 +56,7 @@ pub fn OnboardingWizard() -> Element {
                         0 => rsx! {
                             div { class: "vlc-onb-hero",
                                 VlcConeSvg { size: 54 }
-                                h2 { class: "vlc-onb-title", "Welcome to VLC" }
+                                h2 { class: "vlc-onb-title", "Welcome to BlitzPlay" }
                                 p { class: "vlc-onb-sub", "Choose your preferred appearance. You can change this anytime in Global Settings." }
                             }
                             div { class: "vlc-onb-theme-grid",

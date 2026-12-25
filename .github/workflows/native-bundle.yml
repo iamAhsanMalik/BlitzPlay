@@ -103,7 +103,7 @@ jobs:
       - name: Upload Native Bundle Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: vlc-ui-blitz-${{ matrix.name }}
+          name: blitzplay-blitz-${{ matrix.name }}
           path: dist/native/**
           if-no-files-found: error
           retention-days: 14

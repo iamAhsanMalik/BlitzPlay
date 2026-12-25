@@ -92,7 +92,7 @@ impl AccentPreset {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::VlcOrange => "VLC Orange",
+            Self::VlcOrange => "Blitz Amber",
             Self::Crimson => "Crimson",
             Self::Amber => "Amber",
             Self::Emerald => "Emerald",

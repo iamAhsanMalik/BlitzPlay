@@ -5,7 +5,7 @@ async function openApp(page: Page) {
   await expect(page.getByTestId("vlc-root")).toBeVisible({ timeout: 20_000 });
 }
 
-test.describe("VLC UI shell & flows", () => {
+test.describe("BlitzPlay shell & flows", () => {
   test("navigates all 9 sidebar sections and updates stage heading", async ({ page }) => {
     await openApp(page);
     const sections = [
@@ -130,6 +130,6 @@ test.describe("VLC UI shell & flows", () => {
       await page.getByTestId(`settings-cat-${c}`).click();
     }
     await page.getByTestId("settings-cat-controls").click();
-    await expect(page.getByText("Active VLC Keyboard Shortcuts")).toBeVisible();
+    await expect(page.getByText(/Active .*Keyboard Shortcuts/)).toBeVisible();
   });
 });

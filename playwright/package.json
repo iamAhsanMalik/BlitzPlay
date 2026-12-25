@@ -1,5 +1,5 @@
 {
-  "name": "vlc-ui-playwright",
+  "name": "blitzplay-playwright",
   "private": true,
   "devDependencies": {
     "@axe-core/playwright": "^4.10.2",

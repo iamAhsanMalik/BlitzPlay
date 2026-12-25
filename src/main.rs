@@ -30,7 +30,7 @@ fn main() {
     {
         use dioxus::desktop::{Config, WindowBuilder};
         let window = WindowBuilder::new()
-            .with_title("VLC")
+            .with_title("BlitzPlay")
             .with_decorations(false)
             .with_resizable(true);
         let config = Config::new().with_window(window).with_menu(None);
@@ -42,7 +42,7 @@ fn main() {
     {
         use dioxus::native::{Config, WindowAttributes};
         let attrs = WindowAttributes::default()
-            .with_title("VLC")
+            .with_title("BlitzPlay")
             .with_decorations(false)
             .with_resizable(true);
         let config = Config::new().with_window_attributes(attrs);
