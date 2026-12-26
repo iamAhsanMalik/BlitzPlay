@@ -104,6 +104,9 @@ pub struct MediaItem {
     /// Unix epoch timestamp (seconds) when this item was last played or opened.
     #[serde(default)]
     pub last_played_at: u64,
+    /// Optional thumbnail URL (e.g. YouTube `hqdefault.jpg` or local JPEG `data:` URI).
+    #[serde(default)]
+    pub thumbnail_url: Option<String>,
 }
 
 /// Returns the current Unix epoch timestamp in seconds across Native and Web.
@@ -122,6 +125,18 @@ pub fn current_epoch_secs() -> u64 {
 }
 
 impl MediaItem {
+    /// Returns the explicit thumbnail URL/data-URI or auto-derives a YouTube thumbnail when possible.
+    pub fn resolved_thumbnail(&self) -> Option<String> {
+        if let Some(ref thumb) = self.thumbnail_url {
+            if !thumb.trim().is_empty() {
+                return Some(thumb.clone());
+            }
+        }
+        self.source_uri
+            .as_deref()
+            .and_then(crate::web_media::youtube_thumbnail_url)
+    }
+
     /// Returns true if this item represents a remote network / YouTube / IPTV stream.
     pub fn is_network_stream(&self) -> bool {
         if let Some(uri) = self.source_uri.as_deref() {
@@ -229,6 +244,7 @@ pub fn classify_local_file(path_or_name: &str) -> LocalFileAction {
         },
         source_uri: Some(trimmed.to_string()),
         last_played_at: 0,
+        thumbnail_url: None,
     })
 }
 
@@ -979,6 +995,7 @@ pub struct PlayerState {
     pub audio_delay_ms: Signal<i32>,
     pub sleep_timer_remaining_secs: Signal<Option<u32>>,
     pub update_state: Signal<crate::updater::UpdateCheckState>,
+    pub stream_loading_status: Signal<Option<String>>,
 }
 
 impl PlayerState {
@@ -1052,6 +1069,7 @@ impl PlayerState {
             audio_delay_ms: Signal::new(0),
             sleep_timer_remaining_secs: Signal::new(None),
             update_state: Signal::new(crate::updater::UpdateCheckState::Idle),
+            stream_loading_status: Signal::new(None),
         };
         #[cfg(all(not(target_arch = "wasm32"), not(test)))]
         {
@@ -1607,6 +1625,33 @@ pub fn play_item_at(
     state.active_index.set(safe_idx);
     state.position_secs.set(start_pos);
     state.is_playing.set(should_play);
+    state.stream_loading_status.set(None);
+
+    // Populate real frame thumbnails asynchronously for local videos without blocking playback.
+    #[cfg(not(target_arch = "wasm32"))]
+    if item.kind == MediaKind::Video && item.thumbnail_url.is_none() {
+        if let Some(path_str) = item.source_uri.clone() {
+            if !path_str.contains("://") {
+                let thumb_item_id = item.id.clone();
+                spawn(async move {
+                    if let Some(data_uri) = run_blocking_task(move || {
+                        crate::web_media::extract_local_video_thumbnail_data_uri(&path_str)
+                    })
+                    .await
+                    {
+                        if let Some(entry) = state
+                            .library
+                            .write()
+                            .iter_mut()
+                            .find(|m| m.id == thumb_item_id)
+                        {
+                            entry.thumbnail_url = Some(data_uri);
+                        }
+                    }
+                });
+            }
+        }
+    }
     if item.kind == MediaKind::Video {
         state.stage_visible.set(true);
         if (state.stage_mode)() == StageMode::Library {
@@ -1632,7 +1677,10 @@ pub fn play_item_at(
             let aud_delay = (state.audio_delay_ms)();
             let aspect = (state.aspect_mode)();
             let item_id = item.id.clone();
-            state.show_osd("yt-dlp", "Resolving direct stream...");
+            state
+                .stream_loading_status
+                .set(Some("Resolving stream with yt-dlp...".to_string()));
+            state.show_osd("Stream", "Resolving direct stream...");
             spawn(async move {
                 let ytdlp_bin = crate::web_media::ensure_ytdlp_for_playback().await;
                 let resolved = run_blocking_task(move || {
@@ -1667,8 +1715,17 @@ pub fn play_item_at(
                                     entry.resolution = r.clone();
                                 }
                                 entry.codec = "Direct Stream".to_string();
+                                if entry.thumbnail_url.is_none() {
+                                    entry.thumbnail_url = entry
+                                        .source_uri
+                                        .as_deref()
+                                        .and_then(crate::web_media::youtube_thumbnail_url);
+                                }
                             }
                         }
+                        state
+                            .stream_loading_status
+                            .set(Some(format!("Buffering stream ({res_label})...")));
                         eng.load(dioxus_blitzplay::core::MediaSource::Url(info.direct_url));
                         eng.set_volume(vol);
                         if (eng.state)().muted != (vol <= 0.1) {
@@ -1690,7 +1747,13 @@ pub fn play_item_at(
                         state.show_osd("Direct Stream", format!("{label} ({res_label})"));
                     }
                     Err(err_msg) => {
+                        state.stream_loading_status.set(None);
                         if let Some(src) = state.current_item().to_media_source() {
+                            if item.is_network_stream() {
+                                state
+                                    .stream_loading_status
+                                    .set(Some("Connecting to network stream...".to_string()));
+                            }
                             eng.load(src);
                             eng.set_volume(vol);
                             if (eng.state)().muted != (vol <= 0.1) {
@@ -1928,6 +1991,53 @@ pub fn open_and_play_paths(
     res.added_media
 }
 
+/// Removes a single media item from the library and resets playback if it was active.
+pub fn remove_library_item(
+    mut state: PlayerState,
+    engine: Option<dioxus_blitzplay::PlayerContext>,
+    item_id: &str,
+) {
+    let current_id = state.current_item().id;
+    let removed_was_active = current_id == item_id;
+    {
+        let mut lib = state.library.write();
+        lib.retain(|m| m.id != item_id);
+        let new_len = lib.len();
+        if new_len == 0 {
+            state.active_index.set(0);
+        } else if (state.active_index)() >= new_len {
+            state.active_index.set(new_len - 1);
+        }
+    }
+    if removed_was_active {
+        state.is_playing.set(false);
+        state.position_secs.set(0.0);
+        state.stream_loading_status.set(None);
+        state.stage_visible.set(false);
+        if let Some(eng) = engine {
+            eng.pause();
+        }
+    }
+    state.show_osd("Library", "Removed item");
+}
+
+/// Clears all recently watched / library items cleanly and stops active playback.
+pub fn clear_recent_library(
+    mut state: PlayerState,
+    engine: Option<dioxus_blitzplay::PlayerContext>,
+) {
+    state.library.write().clear();
+    state.active_index.set(0);
+    state.is_playing.set(false);
+    state.position_secs.set(0.0);
+    state.stream_loading_status.set(None);
+    state.stage_visible.set(false);
+    if let Some(eng) = engine {
+        eng.pause();
+    }
+    state.show_osd("Library", "Cleared recently watched items");
+}
+
 /// Checks GitHub Releases for a newer BlitzPlay player build and updates `state.update_state`.
 pub fn trigger_update_check(mut state: PlayerState, notify_when_up_to_date: bool) {
     if matches!(
@@ -1988,18 +2098,70 @@ pub fn trigger_update_download(mut state: PlayerState, info: crate::updater::Upd
     } else {
         info.asset_name.clone()
     };
+    let expected_total = info.asset_size_bytes;
     state
         .update_state
-        .set(crate::updater::UpdateCheckState::Downloading(label.clone()));
+        .set(crate::updater::UpdateCheckState::Downloading(
+            crate::updater::UpdateDownloadProgress {
+                label: label.clone(),
+                downloaded_bytes: 0,
+                total_bytes: expected_total,
+                percent: 0,
+            },
+        ));
     state.show_osd("Update Player", format!("Downloading {label}..."));
 
     #[cfg(not(target_arch = "wasm32"))]
     {
         spawn(async move {
+            use std::sync::{
+                atomic::{AtomicBool, Ordering},
+                Arc, Mutex,
+            };
+            let shared_prog: Arc<Mutex<(u64, u64, u8)>> =
+                Arc::new(Mutex::new((0, expected_total, 0)));
+            let done_flag = Arc::new(AtomicBool::new(false));
+            let prog_writer = Arc::clone(&shared_prog);
+            let done_writer = Arc::clone(&done_flag);
+            let label_for_poll = label.clone();
+
+            let mut poll_state = state;
+            let prog_reader = Arc::clone(&shared_prog);
+            let done_reader = Arc::clone(&done_flag);
+            spawn(async move {
+                while !done_reader.load(Ordering::Relaxed) {
+                    if let Ok(guard) = prog_reader.lock() {
+                        let (dl, tot, pct) = *guard;
+                        poll_state
+                            .update_state
+                            .set(crate::updater::UpdateCheckState::Downloading(
+                                crate::updater::UpdateDownloadProgress {
+                                    label: label_for_poll.clone(),
+                                    downloaded_bytes: dl,
+                                    total_bytes: tot,
+                                    percent: pct,
+                                },
+                            ));
+                    }
+                    run_blocking_task(|| std::thread::sleep(std::time::Duration::from_millis(150)))
+                        .await;
+                }
+            });
+
             let res = run_blocking_task(move || {
-                crate::updater::download_and_launch_update_blocking(&info)
+                let out = crate::updater::download_and_launch_update_with_progress(
+                    &info,
+                    move |dl, tot, pct| {
+                        if let Ok(mut guard) = prog_writer.lock() {
+                            *guard = (dl, if tot > 0 { tot } else { guard.1 }, pct);
+                        }
+                    },
+                );
+                done_writer.store(true, Ordering::Relaxed);
+                out
             })
             .await;
+            done_flag.store(true, Ordering::Relaxed);
             match res {
                 Ok(dest) => {
                     state
@@ -2105,6 +2267,7 @@ impl MediaItem {
             resume_pct: 0.0,
             watched: false,
             last_played_at: 0,
+            thumbnail_url: None,
         }
     }
 }
@@ -2125,6 +2288,7 @@ fn sample_library() -> Vec<MediaItem> {
             resolution: "4K HDR".to_string(),
             source_uri: None,
             last_played_at: 0,
+            thumbnail_url: None,
         },
         MediaItem {
             id: "big-buck-bunny".to_string(),
@@ -2139,6 +2303,7 @@ fn sample_library() -> Vec<MediaItem> {
             resolution: "1080p60".to_string(),
             source_uri: None,
             last_played_at: 0,
+            thumbnail_url: None,
         },
         MediaItem {
             id: "tears-of-steel".to_string(),
@@ -2153,6 +2318,7 @@ fn sample_library() -> Vec<MediaItem> {
             resolution: "4K".to_string(),
             source_uri: None,
             last_played_at: 0,
+            thumbnail_url: None,
         },
         MediaItem {
             id: "cosmos-laundromat".to_string(),
@@ -2169,6 +2335,7 @@ fn sample_library() -> Vec<MediaItem> {
             resolution: "4K DV".to_string(),
             source_uri: None,
             last_played_at: 0,
+            thumbnail_url: None,
         },
         MediaItem {
             id: "spring-open-movie".to_string(),
@@ -2183,6 +2350,7 @@ fn sample_library() -> Vec<MediaItem> {
             resolution: "4K60".to_string(),
             source_uri: None,
             last_played_at: 0,
+            thumbnail_url: None,
         },
         MediaItem {
             id: "midnight-synth".to_string(),
@@ -2197,6 +2365,7 @@ fn sample_library() -> Vec<MediaItem> {
             resolution: "24-bit FLAC".to_string(),
             source_uri: None,
             last_played_at: 0,
+            thumbnail_url: None,
         },
         MediaItem {
             id: "lofi-rain".to_string(),
@@ -2211,6 +2380,7 @@ fn sample_library() -> Vec<MediaItem> {
             resolution: "96kHz FLAC".to_string(),
             source_uri: None,
             last_played_at: 0,
+            thumbnail_url: None,
         },
         MediaItem {
             id: "acoustic-dawn".to_string(),
@@ -2225,6 +2395,7 @@ fn sample_library() -> Vec<MediaItem> {
             resolution: "Opus Hi-Fi".to_string(),
             source_uri: None,
             last_played_at: 0,
+            thumbnail_url: None,
         },
         MediaItem {
             id: "tokyo-tape".to_string(),
@@ -2239,6 +2410,7 @@ fn sample_library() -> Vec<MediaItem> {
             resolution: "24-bit FLAC".to_string(),
             source_uri: None,
             last_played_at: 0,
+            thumbnail_url: None,
         },
         MediaItem {
             id: "analog-horizon".to_string(),
@@ -2253,6 +2425,7 @@ fn sample_library() -> Vec<MediaItem> {
             resolution: "96kHz FLAC".to_string(),
             source_uri: None,
             last_played_at: 0,
+            thumbnail_url: None,
         },
     ]
 }
@@ -2393,6 +2566,7 @@ mod smart_playlist_tests {
             resolution: "8K".to_string(),
             source_uri: Some("https://www.youtube.com/watch?v=abc12345".to_string()),
             last_played_at: 500,
+            thumbnail_url: None,
         });
 
         let smart = compute_smart_playlists(&items);
