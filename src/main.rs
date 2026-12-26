@@ -28,6 +28,7 @@ mod components;
 mod effects;
 mod state;
 mod theme;
+mod web_media;
 
 fn main() {
     #[cfg(feature = "desktop")]
@@ -194,6 +195,29 @@ fn AppShell() -> Element {
         }
     });
 
+    // Sync BlitzPlay playback controls -> HTML5 <video>/<audio> on Web/WASM
+    #[cfg(target_arch = "wasm32")]
+    use_effect(move || {
+        let cur = state.current_item();
+        let is_playing = (state.is_playing)();
+        let vol = (state.volume_pct)();
+        let muted = vol <= 0.1;
+        let speed = (state.playback_speed)();
+        let pos = (state.position_secs)();
+        let has_web_src = cur
+            .source_uri
+            .as_deref()
+            .is_some_and(crate::web_media::is_web_playable_uri);
+        if has_web_src {
+            let el_id = if cur.kind == crate::state::MediaKind::Audio {
+                crate::web_media::WEB_AUDIO_ELEMENT_ID
+            } else {
+                crate::web_media::WEB_VIDEO_ELEMENT_ID
+            };
+            crate::web_media::sync_media_element(el_id, is_playing, vol, muted, speed, pos);
+        }
+    });
+
     // Smooth playback timer (honoring playback_speed, A-B loop, RepeatMode) + active download progress tick on Web/WASM
     #[cfg(target_arch = "wasm32")]
     use_future(move || async move {
@@ -215,9 +239,43 @@ fn AppShell() -> Element {
                 }
             }
             if (state.is_playing)() {
-                let dur = f64::from(state.current_item().duration_secs.max(1));
+                let cur_item = state.current_item();
+                let web_el_id = cur_item
+                    .source_uri
+                    .as_deref()
+                    .filter(|u| crate::web_media::is_web_playable_uri(u))
+                    .map(|_| {
+                        if cur_item.kind == crate::state::MediaKind::Audio {
+                            crate::web_media::WEB_AUDIO_ELEMENT_ID
+                        } else {
+                            crate::web_media::WEB_VIDEO_ELEMENT_ID
+                        }
+                    });
+                let web_tel = web_el_id.and_then(crate::web_media::read_media_telemetry);
+                if let Some((_, real_dur, _)) = web_tel {
+                    if real_dur > 0.5 {
+                        let real_dur_u32 = real_dur.round() as u32;
+                        let idx = (state.active_index)();
+                        if state
+                            .library
+                            .read()
+                            .get(idx)
+                            .is_some_and(|m| m.duration_secs != real_dur_u32)
+                        {
+                            if let Some(m) = state.library.write().get_mut(idx) {
+                                m.duration_secs = real_dur_u32;
+                            }
+                        }
+                    }
+                }
+                let dur = web_tel
+                    .map(|(_, d, _)| d)
+                    .filter(|d| *d > 0.5)
+                    .unwrap_or_else(|| f64::from(cur_item.duration_secs.max(1)));
                 let speed = (state.playback_speed)();
-                let mut next = (state.position_secs)() + 0.5 * speed;
+                let mut next = web_tel
+                    .map(|(t, _, _)| t)
+                    .unwrap_or_else(|| (state.position_secs)() + 0.5 * speed);
                 if let (Some(a), Some(b)) = ((state.loop_a)(), (state.loop_b)()) {
                     if next >= b {
                         next = a;
@@ -345,9 +403,16 @@ fn AppShell() -> Element {
             ondrop: move |evt| {
                 evt.prevent_default();
                 state.drag_active.set(false);
-                let paths: Vec<std::path::PathBuf> =
-                    evt.files().into_iter().map(|f| f.path()).collect();
-                crate::state::open_and_play_paths(state, Some(engine), paths);
+                #[cfg(target_arch = "wasm32")]
+                {
+                    crate::web_media::ingest_web_files(evt.files(), state, Some(engine));
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let paths: Vec<std::path::PathBuf> =
+                        evt.files().into_iter().map(|f| f.path()).collect();
+                    crate::state::open_and_play_paths(state, Some(engine), paths);
+                }
             },
             oncontextmenu: move |evt| {
                 evt.prevent_default();
@@ -621,6 +686,36 @@ fn AppShell() -> Element {
                         onclick: move |_| state.resume_pill_dismissed.set(true),
                         "Dismiss"
                     }
+                }
+            }
+
+            {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let cur = state.current_item();
+                    let audio_src = cur
+                        .source_uri
+                        .as_deref()
+                        .filter(|u| {
+                            cur.kind == crate::state::MediaKind::Audio
+                                && crate::web_media::is_web_playable_uri(u)
+                        })
+                        .map(str::to_string);
+                    if let Some(src) = audio_src {
+                        rsx! {
+                            audio {
+                                id: "{crate::web_media::WEB_AUDIO_ELEMENT_ID}",
+                                src: "{src}",
+                                style: "display: none;",
+                            }
+                        }
+                    } else {
+                        rsx! {}
+                    }
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    rsx! {}
                 }
             }
 
