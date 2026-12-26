@@ -1,9 +1,9 @@
 #[cfg(not(target_arch = "wasm32"))]
 use crate::state::expand_tilde_path;
 use crate::state::{
-    active_subtitle_cue, exit_player_stage, format_time, set_volume_with_engine, to_engine_aspect,
-    toggle_fullscreen, toggle_play_current, use_player_state, AspectMode, MediaKind,
-    PlaybackEngine, StageMode,
+    active_subtitle_cue, exit_player_stage, format_time, seek_relative_with_engine,
+    set_volume_with_engine, switch_stream_quality, to_engine_aspect, toggle_fullscreen,
+    toggle_play_current, use_player_state, AspectMode, MediaKind, StageMode,
 };
 #[cfg(target_arch = "wasm32")]
 use crate::state::{DownloadJob, DownloadStatus};
@@ -158,13 +158,7 @@ pub fn VideoStage() -> Element {
                     let dy = evt.delta().strip_units().y;
                     let up = dy < 0.0;
                     if action.starts_with("Seek") {
-                        let d = f64::from(state.current_item().duration_secs.max(1));
-                        let target = ((state.position_secs)() + if up { 5.0 } else { -5.0 }).clamp(0.0, d);
-                        state.seek(target);
-                        if let Some(eng) = engine {
-                            eng.seek(target);
-                        }
-                        state.show_osd("Wheel", if up { "+5s" } else { "-5s" });
+                        seek_relative_with_engine(state, engine, if up { 5.0 } else { -5.0 });
                     } else if action.starts_with("Speed") {
                         let next = ((state.playback_speed)() + if up { 0.1 } else { -0.1 }).clamp(0.25, 4.0);
                         let rounded = (next * 20.0).round() / 20.0;
@@ -371,7 +365,27 @@ pub fn VideoStage() -> Element {
                             }
                         }
                     }
-                    div { style: "display: flex; align-items: center; gap: 6px;",
+                    div { style: "display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end;",
+                        if current.is_network_stream() {
+                            div {
+                                class: "vlc-quality-group",
+                                "data-testid": "stage-quality-selector",
+                                for &(qid, qlabel) in crate::web_media::STREAM_QUALITY_PRESETS {
+                                    button {
+                                        key: "sq-{qid}",
+                                        r#type: "button",
+                                        "data-testid": "quality-pill-{qid}",
+                                        class: if (state.stream_quality)() == qid { "vlc-mini-btn vlc-quality-pill vlc-chip-active" } else { "vlc-mini-btn vlc-quality-pill" },
+                                        title: "Switch stream quality to {qid}",
+                                        onclick: move |evt| {
+                                            evt.stop_propagation();
+                                            switch_stream_quality(state, engine, qid);
+                                        },
+                                        "{qlabel}"
+                                    }
+                                }
+                            }
+                        }
                         for asp in AspectMode::ALL {
                             button {
                                 key: "asp-{asp.as_attr()}",

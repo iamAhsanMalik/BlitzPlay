@@ -98,6 +98,39 @@ pub fn TopBar() -> Element {
                     PanelLeft { size: "15px" }
                 }
                 span { class: "vlc-topbar-filename", "{current.title} · {current.resolution}" }
+                {
+                    let eng_status = engine.map(|e| (e.state)().status);
+                    let top_loading = (state.stream_loading_status)().or_else(|| match eng_status {
+                        Some(dioxus_blitzplay::core::PlaybackStatus::Buffering) => {
+                            Some("Buffering...".to_string())
+                        }
+                        Some(dioxus_blitzplay::core::PlaybackStatus::Loading) => {
+                            Some("Loading...".to_string())
+                        }
+                        _ => None,
+                    });
+                    if let Some(msg) = top_loading {
+                        rsx! {
+                            button {
+                                class: "vlc-topbar-loading-badge",
+                                r#type: "button",
+                                "data-testid": "topbar-loading-badge",
+                                title: "Stream loading in background — click to open stage",
+                                onmousedown: move |evt| evt.stop_propagation(),
+                                onclick: move |_| {
+                                    state.stage_visible.set(true);
+                                    if (state.stage_mode)() == crate::state::StageMode::Library {
+                                        state.stage_mode.set(crate::state::StageMode::Embedded);
+                                    }
+                                },
+                                span { class: "vlc-spinner-sm" }
+                                span { "{msg}" }
+                            }
+                        }
+                    } else {
+                        rsx! {}
+                    }
+                }
             }
 
             div { class: "vlc-topbar-center",
