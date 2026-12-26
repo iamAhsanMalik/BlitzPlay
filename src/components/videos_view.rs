@@ -1,9 +1,12 @@
-use crate::state::{format_time, play_item_at, use_player_state, MediaItem, MediaKind};
+use crate::state::{
+    clear_recent_library, format_time, play_item_at, remove_library_item, use_player_state,
+    MediaItem, MediaKind,
+};
 use dioxus::prelude::*;
 use dioxus_blitzplay::PlayerContext;
 use dioxus_components::badge::{Badge, BadgeVariant};
 use dioxus_components::data_grid::{DataGrid, GridColumn};
-use dioxus_icons::lucide::{Check, Info, LayoutGrid, Play, Table, X};
+use dioxus_icons::lucide::{Check, Info, LayoutGrid, Play, Table, Trash2, X};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -132,6 +135,16 @@ pub fn VideosView() -> Element {
                         onclick: move |_| view_mode.set(VideoViewMode::Table),
                         Table { size: "14px" }
                     }
+                    if !filtered.is_empty() {
+                        button {
+                            class: "vlc-chip-btn",
+                            r#type: "button",
+                            "data-testid": "videos-clear-all",
+                            onclick: move |_| clear_recent_library(state, engine),
+                            Trash2 { size: "12px" }
+                            span { "Clear All" }
+                        }
+                    }
                 }
             }
 
@@ -151,6 +164,13 @@ pub fn VideosView() -> Element {
                                 onclick: move |_| {
                                     play_item_at(state, engine, idx, None);
                                 },
+                                if let Some(thumb) = item.resolved_thumbnail() {
+                                    img {
+                                        class: "vlc-thumb-img",
+                                        src: "{thumb}",
+                                        alt: "{item.title}",
+                                    }
+                                }
                                 div { class: "vlc-thumb-center-overlay",
                                     span { class: "vlc-resume-play-badge",
                                         Play { size: "15px" }
@@ -194,6 +214,17 @@ pub fn VideosView() -> Element {
                                             move |_| info_item.set(Some(detail.clone()))
                                         },
                                         Info { size: "12px" }
+                                    }
+                                    button {
+                                        class: "vlc-mini-btn",
+                                        r#type: "button",
+                                        aria_label: "Remove from library",
+                                        title: "Remove from library",
+                                        onclick: {
+                                            let remove_id = item.id.clone();
+                                            move |_| remove_library_item(state, engine, &remove_id)
+                                        },
+                                        Trash2 { size: "12px" }
                                     }
                                 }
                             }

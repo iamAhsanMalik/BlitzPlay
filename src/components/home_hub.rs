@@ -1,12 +1,15 @@
 #[cfg(not(all(feature = "native", not(feature = "desktop"))))]
 #[cfg(not(target_arch = "wasm32"))]
 use crate::state::open_and_play_paths;
-use crate::state::{format_time, play_item_at, use_player_state, MediaKind, NavSection};
+use crate::state::{
+    clear_recent_library, format_time, play_item_at, remove_library_item, use_player_state,
+    MediaKind, NavSection,
+};
 use dioxus::prelude::*;
 use dioxus_blitzplay::PlayerContext;
 use dioxus_components::badge::{Badge, BadgeVariant};
 use dioxus_components::progress::Progress;
-use dioxus_icons::lucide::{Disc3, FolderOpen, Play, Radio, Upload};
+use dioxus_icons::lucide::{Disc3, FolderOpen, Play, Radio, Trash2, Upload, X};
 #[cfg(not(all(feature = "native", not(feature = "desktop"))))]
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
@@ -53,11 +56,21 @@ pub fn HomeHub() -> Element {
             section { class: "vlc-hub-section",
                 div { class: "vlc-hub-row-header",
                     h2 { class: "vlc-hub-heading", "Continue Watching" }
-                    button {
-                        class: "vlc-link-btn",
-                        r#type: "button",
-                        onclick: move |_| state.navigate_to(NavSection::Videos),
-                        "View all videos"
+                    div { style: "display: flex; align-items: center; gap: 10px;",
+                        button {
+                            class: "vlc-chip-btn",
+                            r#type: "button",
+                            "data-testid": "home-clear-recent",
+                            onclick: move |_| clear_recent_library(state, engine),
+                            Trash2 { size: "12px" }
+                            span { "Clear Recent" }
+                        }
+                        button {
+                            class: "vlc-link-btn",
+                            r#type: "button",
+                            onclick: move |_| state.navigate_to(NavSection::Videos),
+                            "View all videos"
+                        }
                     }
                 }
                 div { class: "vlc-resume-grid",
@@ -75,6 +88,27 @@ pub fn HomeHub() -> Element {
                                 play_item_at(state, engine, idx, seek_opt);
                             },
                             div { class: "vlc-resume-thumb",
+                                if let Some(thumb) = item.resolved_thumbnail() {
+                                    img {
+                                        class: "vlc-thumb-img",
+                                        src: "{thumb}",
+                                        alt: "{item.title}",
+                                    }
+                                }
+                                button {
+                                    class: "vlc-thumb-remove-btn",
+                                    r#type: "button",
+                                    title: "Remove from recently watched",
+                                    aria_label: "Remove item",
+                                    onclick: {
+                                        let remove_id = item.id.clone();
+                                        move |evt| {
+                                            evt.stop_propagation();
+                                            remove_library_item(state, engine, &remove_id);
+                                        }
+                                    },
+                                    X { size: "12px" }
+                                }
                                 div { class: "vlc-thumb-center-overlay",
                                     span { class: "vlc-resume-play-badge",
                                         Play { size: "15px" }

@@ -1,4 +1,7 @@
-use crate::state::{format_time, play_item_at, use_player_state, MediaKind};
+use crate::state::{
+    clear_recent_library, format_time, play_item_at, remove_library_item, use_player_state,
+    MediaKind,
+};
 use dioxus::prelude::*;
 use dioxus_blitzplay::PlayerContext;
 use dioxus_icons::lucide::{Clock, Film, Globe, Music, Play, Trash2};
@@ -62,12 +65,7 @@ pub fn RecentView() -> Element {
                         class: "vlc-chip-btn",
                         r#type: "button",
                         onclick: move |_| {
-                            for item in state.library.write().iter_mut() {
-                                item.last_played_at = 0;
-                                item.resume_pct = 0.0;
-                                item.watched = false;
-                            }
-                            state.show_osd("Recent", "Recent history cleared");
+                            clear_recent_library(state, engine);
                         },
                         Trash2 { size: "13px" }
                         span { "Clear history" }
@@ -92,7 +90,13 @@ pub fn RecentView() -> Element {
                     for (idx, item) in recent_items {
                         div { key: "rec-{item.id}", class: "vlc-recent-row",
                             div { class: "vlc-recent-icon",
-                                if item.is_network_stream() {
+                                if let Some(thumb) = item.resolved_thumbnail() {
+                                    img {
+                                        class: "vlc-recent-thumb-img",
+                                        src: "{thumb}",
+                                        alt: "{item.title}",
+                                    }
+                                } else if item.is_network_stream() {
                                     Globe { size: "16px" }
                                 } else if item.kind == MediaKind::Video {
                                     Film { size: "16px" }
@@ -122,7 +126,9 @@ pub fn RecentView() -> Element {
                             button {
                                 class: "vlc-btn-secondary",
                                 r#type: "button",
-                                onclick: move |_| {
+                                onclick: {
+                                    let item = item.clone();
+                                    move |_| {
                                     if item.source_uri.is_none() && !item.is_network_stream() {
                                         state.show_osd(
                                             "Local File",
@@ -139,6 +145,7 @@ pub fn RecentView() -> Element {
                                         None
                                     };
                                     play_item_at(state, engine, idx, seek_opt);
+                                    }
                                 },
                                 Play { size: "13px" }
                                 span {
@@ -148,6 +155,17 @@ pub fn RecentView() -> Element {
                                         "Play"
                                     }
                                 }
+                            }
+                            button {
+                                class: "vlc-icon-btn",
+                                r#type: "button",
+                                title: "Remove from recently watched",
+                                aria_label: "Remove item",
+                                onclick: {
+                                    let remove_id = item.id.clone();
+                                    move |_| remove_library_item(state, engine, &remove_id)
+                                },
+                                Trash2 { size: "13px" }
                             }
                         }
                     }
