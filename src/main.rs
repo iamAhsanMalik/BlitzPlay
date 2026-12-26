@@ -15,8 +15,6 @@ use crate::components::{
     topbar::{TopBar, WindowResizeHandles},
     video_stage::VideoStage,
 };
-#[cfg(target_arch = "wasm32")]
-use crate::state::DownloadStatus;
 use crate::state::{format_time, NavSection, PlaybackEngine, PlayerState, RepeatMode, StageMode};
 use dioxus::html::HasFileData;
 use dioxus::prelude::*;
@@ -210,7 +208,6 @@ fn AppShell() -> Element {
         let vol = (state.volume_pct)();
         let muted = vol <= 0.1;
         let speed = (state.playback_speed)();
-        let pos = (state.position_secs)();
         let has_web_src = cur
             .source_uri
             .as_deref()
@@ -221,7 +218,7 @@ fn AppShell() -> Element {
             } else {
                 crate::web_media::WEB_VIDEO_ELEMENT_ID
             };
-            crate::web_media::sync_media_element(el_id, is_playing, vol, muted, speed, pos);
+            crate::web_media::sync_media_element(el_id, is_playing, vol, muted, speed);
         }
     });
 
@@ -259,6 +256,9 @@ fn AppShell() -> Element {
                         }
                     });
                 let web_tel = web_el_id.and_then(crate::web_media::read_media_telemetry);
+                if web_el_id.is_some() && web_tel.is_none() {
+                    continue;
+                }
                 if let Some((_, real_dur, _)) = web_tel {
                     if real_dur > 0.5 {
                         let real_dur_u32 = real_dur.round() as u32;
@@ -286,6 +286,9 @@ fn AppShell() -> Element {
                 if let (Some(a), Some(b)) = ((state.loop_a)(), (state.loop_b)()) {
                     if next >= b {
                         next = a;
+                        if let Some(el_id) = web_el_id {
+                            crate::web_media::seek_media_element(el_id, a);
+                        }
                     }
                 } else if next >= dur {
                     let idx = (state.active_index)();
@@ -301,7 +304,12 @@ fn AppShell() -> Element {
                         state.show_osd("Sleep", "Playback paused at end of media");
                     } else {
                         match (state.repeat_mode)() {
-                            RepeatMode::One => next = 0.0,
+                            RepeatMode::One => {
+                                next = 0.0;
+                                if let Some(el_id) = web_el_id {
+                                    crate::web_media::seek_media_element(el_id, 0.0);
+                                }
+                            }
                             RepeatMode::All => {
                                 crate::state::play_next_item(state, Some(engine));
                                 next = 0.0;
@@ -338,31 +346,6 @@ fn AppShell() -> Element {
                     }
                 }
             }
-            // Gently advance active Web showcase downloads so the IDM tracker feels alive
-            let has_active_dl = state
-                .downloads
-                .read()
-                .iter()
-                .any(|j| j.status == DownloadStatus::Downloading);
-            if has_active_dl {
-                let speed_cap = (state.dl_speed_limit_mbps)();
-                let step = match speed_cap {
-                    Some(5) => 0.4,
-                    Some(10) => 0.8,
-                    Some(25) => 1.3,
-                    _ => 1.6,
-                };
-                for job in state.downloads.write().iter_mut() {
-                    if job.status == DownloadStatus::Downloading {
-                        job.progress_pct = (job.progress_pct + step).min(100.0);
-                        if job.progress_pct >= 100.0 {
-                            job.status = DownloadStatus::Completed;
-                            job.speed_label = "Done".to_string();
-                            job.eta_label = "00:00".to_string();
-                        }
-                    }
-                }
-            }
         }
     });
     let theme_attr = (state.theme_mode)().as_attr();
@@ -377,12 +360,20 @@ fn AppShell() -> Element {
     let hide_ui = (state.hide_ui)();
     let osd = (state.osd_message)();
     let current = state.current_item();
+    let has_real_media =
+        !state.library.read().is_empty() && current.id != "empty" && current.duration_secs >= 30;
     let resume_secs = ((f64::from(current.duration_secs) * current.resume_pct) / 100.0) as u32;
-    let show_resume_pill = state.settings.read().resume_behavior == "Ask"
+    let current_pos = (state.position_secs)();
+    let show_resume_pill = has_real_media
+        && (state.stage_visible)()
+        && state.settings.read().resume_behavior == "Ask"
         && state.settings.read().remember_playback_pos
         && !(state.resume_pill_dismissed)()
         && current.resume_pct > 5.0
         && current.resume_pct < 95.0
+        && resume_secs >= 15
+        && current_pos < 5.0
+        && (f64::from(resume_secs) - current_pos).abs() >= 15.0
         && (state.active_section)() != NavSection::Settings
         && !hide_ui;
 

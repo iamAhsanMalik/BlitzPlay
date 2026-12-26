@@ -37,6 +37,28 @@ fn format_bytes(bytes: u64) -> String {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn open_folder_in_os(dir: &str) -> bool {
+    let expanded = expand_tilde_path(dir);
+    let _ = std::fs::create_dir_all(&expanded);
+    #[cfg(target_os = "windows")]
+    let res = std::process::Command::new("explorer")
+        .arg(&expanded)
+        .spawn();
+    #[cfg(target_os = "macos")]
+    let res = std::process::Command::new("open").arg(&expanded).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let res = std::process::Command::new("xdg-open")
+        .arg(&expanded)
+        .spawn();
+    res.is_ok()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn open_folder_in_os(_dir: &str) -> bool {
+    false
+}
+
 fn category_from_mode(mode: &str) -> &'static str {
     match mode {
         "Audio Only" => "Audio",
@@ -242,15 +264,11 @@ pub fn DownloadsView() -> Element {
 
     let mut enqueue_url = move || {
         let raw = (url_input)().trim().to_string();
-        if !cfg!(target_arch = "wasm32") && raw.is_empty() {
-            state.show_osd("yt-dlp", "Paste a valid http:// or https:// URL first");
+        if raw.is_empty() || (!raw.starts_with("http://") && !raw.starts_with("https://")) {
+            state.show_osd("Download", "Paste a valid http:// or https:// URL first");
             return;
         }
-        let url = if raw.is_empty() {
-            "https://youtube.com/watch?v=dQw4w9WgXcQ".to_string()
-        } else {
-            raw
-        };
+        let url = raw;
         if matches!((filter_tab)(), "paused" | "completed" | "failed") {
             filter_tab.set("all");
         }
@@ -286,6 +304,36 @@ pub fn DownloadsView() -> Element {
                     format!("{derived_title}.{}", (container)().to_ascii_lowercase())
                 },
             );
+            #[cfg(target_arch = "wasm32")]
+            if crate::web_media::is_extractor_stream_url(&url_bg) {
+                state.downloads.write().insert(
+                    0,
+                    DownloadJob {
+                        id,
+                        title: format!("Stream · {derived_title}"),
+                        url,
+                        format: (format)().to_string(),
+                        quality: (quality)().to_string(),
+                        container: (container)().to_string(),
+                        size_label: "Blocked in browser (CORS)".to_string(),
+                        speed_label: "Use BlitzPlay Desktop".to_string(),
+                        eta_label: "—".to_string(),
+                        progress_pct: 0.0,
+                        embed_subs: (embed_subs)(),
+                        status: DownloadStatus::Failed,
+                        segments: 1,
+                        resumable: false,
+                        category: cat,
+                        added_at: "Just now".to_string(),
+                    },
+                );
+                url_input.set(String::new());
+                state.show_osd(
+                    "Desktop Required",
+                    "YouTube/HLS downloads require BlitzPlay Desktop (yt-dlp)",
+                );
+                return;
+            }
             state.downloads.write().insert(
                 0,
                 DownloadJob {
@@ -295,21 +343,21 @@ pub fn DownloadsView() -> Element {
                     format: (format)().to_string(),
                     quality: (quality)().to_string(),
                     container: (container)().to_string(),
-                    size_label: "42 MB / 640 MB".to_string(),
-                    speed_label: "16.5 MB/s".to_string(),
-                    eta_label: "00:38".to_string(),
-                    progress_pct: 8.0,
+                    size_label: "Fetching...".to_string(),
+                    speed_label: "Browser".to_string(),
+                    eta_label: "—".to_string(),
+                    progress_pct: 10.0,
                     embed_subs: (embed_subs)(),
                     status: DownloadStatus::Downloading,
-                    segments: 8,
-                    resumable: true,
+                    segments: 1,
+                    resumable: false,
                     category: cat,
                     added_at: "Just now".to_string(),
                 },
             );
             url_input.set(String::new());
             #[cfg(target_arch = "wasm32")]
-            if crate::web_media::is_web_playable_uri(&url_bg) && !url_bg.contains("example.org") {
+            if crate::web_media::is_web_playable_uri(&url_bg) {
                 spawn(async move {
                     match crate::web_media::fetch_and_save_to_device(
                         url_bg.clone(),
@@ -320,12 +368,11 @@ pub fn DownloadsView() -> Element {
                         Ok(bytes) => {
                             let label = if bytes > 0 {
                                 format!(
-                                    "{} / {}",
-                                    format_bytes(bytes as u64),
+                                    "Saved to Browser Downloads ({})",
                                     format_bytes(bytes as u64)
                                 )
                             } else {
-                                "Saved to device".to_string()
+                                "Saved to Browser Downloads".to_string()
                             };
                             if let Some(j) = state
                                 .downloads
@@ -339,23 +386,34 @@ pub fn DownloadsView() -> Element {
                                 j.eta_label = "00:00".to_string();
                                 j.status = DownloadStatus::Completed;
                             }
-                            state.show_osd("Saved", format!("{filename_bg} saved to Downloads"));
-                        }
-                        Err(_) => {
-                            let _ =
-                                crate::web_media::trigger_browser_download(&url_bg, &filename_bg);
                             state.show_osd(
-                                "Browser Download",
-                                format!("Direct save triggered for {filename_bg}"),
+                                "Saved",
+                                format!("{filename_bg} saved to Browser Downloads"),
+                            );
+                        }
+                        Err(reason) => {
+                            if let Some(j) = state
+                                .downloads
+                                .write()
+                                .iter_mut()
+                                .find(|x| x.id == job_id_bg)
+                            {
+                                j.size_label = format!("Failed: {reason}");
+                                j.progress_pct = 0.0;
+                                j.speed_label = "CORS / Network".to_string();
+                                j.eta_label = "—".to_string();
+                                j.status = DownloadStatus::Failed;
+                            }
+                            state.show_osd(
+                                "Download Failed",
+                                format!("{reason} — use BlitzPlay Desktop for direct save"),
                             );
                         }
                     }
                 });
-            } else {
-                state.show_osd("yt-dlp", "Download added to queue");
             }
             #[cfg(not(target_arch = "wasm32"))]
-            state.show_osd("yt-dlp", "Download added to queue");
+            state.show_osd("Download", "Native downloader engine unavailable");
         }
     };
 
@@ -436,50 +494,80 @@ pub fn DownloadsView() -> Element {
                             "data-testid": "dl-current-media-btn",
                             onclick: move |_| {
                                 let cur = state.current_item();
+                                let Some(uri) = cur.source_uri.as_deref().filter(|u| !u.trim().is_empty()) else {
+                                    state.show_osd("Download", "No active media source loaded");
+                                    return;
+                                };
+                                if let Some(eng) = engine.filter(|_| !cfg!(target_arch = "wasm32")) {
+                                    if uri.starts_with("http://") || uri.starts_with("https://") {
+                                        let out_dir = expand_tilde_path(&state.settings.read().record_dir);
+                                        eng.start_download(DownloadRequest {
+                                            url: uri.to_string(),
+                                            output_dir: out_dir,
+                                            quality: map_quality_preset((format)(), (quality)()),
+                                            embed_subtitles: (embed_subs)(),
+                                            embed_thumbnail: true,
+                                            subtitle_langs: None,
+                                        });
+                                        state.show_osd("yt-dlp", format!("Started {} via blitzplay-dl", cur.title));
+                                    } else {
+                                        state.show_osd("Local File", "Already saved on disk");
+                                    }
+                                }
                                 #[cfg(target_arch = "wasm32")]
-                                if let Some(uri) = cur
-                                    .source_uri
-                                    .as_deref()
-                                    .filter(|u| crate::web_media::is_web_playable_uri(u))
-                                {
+                                if crate::web_media::is_web_playable_uri(uri) {
                                     let filename = cur.title.clone();
                                     let url_owned = uri.to_string();
+                                    let id = format!("dl-cur-{}", state.downloads.read().len() + 1);
+                                    let id_bg = id.clone();
+                                    state.downloads.write().insert(
+                                        0,
+                                        DownloadJob {
+                                            id,
+                                            title: cur.title.clone(),
+                                            url: url_owned.clone(),
+                                            format: (format)().to_string(),
+                                            quality: cur.resolution.to_string(),
+                                            container: (container)().to_string(),
+                                            size_label: "Downloading...".to_string(),
+                                            speed_label: "Browser".to_string(),
+                                            eta_label: "—".to_string(),
+                                            progress_pct: 15.0,
+                                            embed_subs: (embed_subs)(),
+                                            status: DownloadStatus::Downloading,
+                                            segments: 1,
+                                            resumable: false,
+                                            category: category_from_mode((format)()).to_string(),
+                                            added_at: "Just now".to_string(),
+                                        },
+                                    );
                                     spawn(async move {
                                         match crate::web_media::fetch_and_save_to_device(url_owned.clone(), filename.clone()).await {
-                                            Ok(_) => state.show_osd("Saved", format!("{filename} saved to Downloads")),
+                                            Ok(bytes) => {
+                                                let lbl = if bytes > 0 { format_bytes(bytes as u64) } else { "Saved to device".to_string() };
+                                                if let Some(j) = state.downloads.write().iter_mut().find(|x| x.id == id_bg) {
+                                                    j.size_label = lbl;
+                                                    j.speed_label = "Done".to_string();
+                                                    j.eta_label = "00:00".to_string();
+                                                    j.progress_pct = 100.0;
+                                                    j.status = DownloadStatus::Completed;
+                                                }
+                                                state.show_osd("Saved", format!("{filename} saved to Downloads"));
+                                            }
                                             Err(_) => {
                                                 let _ = crate::web_media::trigger_browser_download(&url_owned, &filename);
-                                                state.show_osd("Download", format!("Triggered browser save for {filename}"));
+                                                if let Some(j) = state.downloads.write().iter_mut().find(|x| x.id == id_bg) {
+                                                    j.size_label = "Handed to browser".to_string();
+                                                    j.progress_pct = 100.0;
+                                                    j.status = DownloadStatus::Completed;
+                                                }
+                                                state.show_osd("Download", format!("Browser save triggered for {filename}"));
                                             }
                                         }
                                     });
+                                } else {
+                                    state.show_osd("Desktop Required", "Stream download requires BlitzPlay Desktop (yt-dlp)");
                                 }
-                                let id = format!("dl-cur-{}", state.downloads.read().len() + 1);
-                                state.downloads.write().insert(
-                                    0,
-                                    DownloadJob {
-                                        id,
-                                        title: format!("{} ({})", cur.title, cur.resolution),
-                                        url: cur
-                                            .source_uri
-                                            .clone()
-                                            .unwrap_or_else(|| format!("blitzplay://media/{}", cur.id)),
-                                        format: (format)().to_string(),
-                                        quality: cur.resolution.to_string(),
-                                        container: (container)().to_string(),
-                                        size_label: "134 MB / 1.12 GB".to_string(),
-                                        speed_label: "14.2 MB/s".to_string(),
-                                        eta_label: "01:12".to_string(),
-                                        progress_pct: 12.0,
-                                        embed_subs: (embed_subs)(),
-                                        status: DownloadStatus::Downloading,
-                                        segments: 8,
-                                        resumable: true,
-                                        category: category_from_mode((format)()).to_string(),
-                                        added_at: "Just now".to_string(),
-                                    },
-                                );
-                                state.show_osd("Download", format!("Queued {}", cur.title));
                             },
                             Download { size: "13px" }
                             span { "Download Current ({current.title})" }
@@ -595,9 +683,31 @@ pub fn DownloadsView() -> Element {
                             onclick: move |_| embed_subs.toggle(),
                             if (embed_subs)() { "✓ Embed Subtitles & Chapters" } else { "Embed Subtitles & Chapters" }
                         }
-                        span { class: "vlc-dl-folder-pill vlc-mono",
+                        button {
+                            class: "vlc-dl-folder-pill vlc-mono",
+                            r#type: "button",
+                            style: "cursor: pointer;",
+                            title: if cfg!(target_arch = "wasm32") {
+                                "Browser downloads go to your browser's Downloads folder (Ctrl+J)"
+                            } else {
+                                "Click to open downloads folder"
+                            },
+                            onclick: move |_| {
+                                let dir = state.settings.read().record_dir.clone();
+                                if open_folder_in_os(&dir) {
+                                    state.show_osd("Folder", format!("Opened {dir}"));
+                                } else {
+                                    state.show_osd("Downloads", "Check your browser's Downloads folder (Ctrl+J)");
+                                }
+                            },
                             Folder { size: "12px" }
-                            span { "{save_dir}" }
+                            span {
+                                if cfg!(target_arch = "wasm32") {
+                                    "Browser Downloads (Ctrl+J)"
+                                } else {
+                                    "{save_dir}"
+                                }
+                            }
                         }
                     }
                 }
