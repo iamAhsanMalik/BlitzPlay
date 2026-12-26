@@ -1,4 +1,4 @@
-use crate::state::{format_time, set_sleep_timer, use_player_state};
+use crate::state::{active_subtitle_cue, format_time, set_sleep_timer, use_player_state};
 use dioxus::prelude::*;
 use dioxus_blitzplay::core::TrackKind;
 use dioxus_blitzplay::PlayerContext;
@@ -6,29 +6,11 @@ use dioxus_components::badge::{Badge, BadgeVariant};
 use dioxus_components::slider::Slider;
 use dioxus_components::tabs::{TabContent, TabList, TabTrigger, Tabs};
 use dioxus_icons::lucide::{Check, FolderOpen, RotateCcw, Search, X};
-#[cfg(not(all(feature = "native", not(feature = "desktop"))))]
+#[cfg(not(any(
+    target_arch = "wasm32",
+    all(feature = "native", not(feature = "desktop"))
+)))]
 use std::path::PathBuf;
-
-pub const SUBTITLE_TRACKS: [(&str, &str, &str, bool); 12] = [
-    ("off", "OFF", "Disabled (No Subtitles)", false),
-    ("en", "EN", "English (SDH)", false),
-    ("ur", "UR", "Urdu (Nastaliq / RTL)", true),
-    ("ar", "AR", "Arabic (RTL)", true),
-    ("ms", "MS", "Bahasa Melayu", false),
-    ("es", "ES", "Spanish (Espanol)", false),
-    ("fr", "FR", "French (Francais)", false),
-    ("de", "DE", "German (Deutsch)", false),
-    ("hi", "HI", "Hindi", false),
-    ("ja", "JA", "Japanese", false),
-    ("ko", "KO", "Korean", false),
-    ("zh", "ZH", "Chinese (Simplified)", false),
-];
-
-pub const AUDIO_TRACKS: [(&str, &str); 3] = [
-    ("en-51", "English · 5.1 Surround AC3"),
-    ("en-comm", "English · Director Commentary 2.0"),
-    ("ja-flac", "Japanese · 24-bit FLAC"),
-];
 
 pub const SLEEP_OPTIONS: [&str; 5] = ["Off", "15 min", "30 min", "60 min", "End of media"];
 
@@ -41,6 +23,8 @@ pub fn SubtitlesPanel() -> Element {
     }
 
     let active_sub = state.subtitle_track.read().clone();
+    let loaded_sub_name = state.loaded_subtitle_name.read().clone();
+    let cue_count = state.subtitle_cues.read().len();
     let delay_ms = (state.subtitle_delay_ms)();
     let font_px = (state.subtitle_font_px)();
     let active_audio = state.audio_track.read().clone();
@@ -48,25 +32,20 @@ pub fn SubtitlesPanel() -> Element {
     let sleep = state.sleep_timer.read().clone();
     let mut track_filter = use_signal(String::new);
 
-    let is_rtl = SUBTITLE_TRACKS
-        .iter()
-        .find(|(id, _, _, _)| *id == active_sub.as_str())
-        .map(|(_, _, _, rtl)| *rtl)
-        .unwrap_or(false);
-
-    let preview_line = match active_sub.as_str() {
-        "ur" => "ہمیں روشنی کی طرف بڑھنا ہوگا۔",
-        "ar" => "يجب أن نمضي قدماً نحو النور.",
-        "ms" => "Kita mesti terus melangkah ke arah cahaya.",
-        "es" => "Debemos seguir adelante hacia la luz.",
-        "fr" => "Nous devons continuer d'avancer vers la lumière.",
-        "de" => "Wir müssen weiter in Richtung Licht gehen.",
-        "hi" => "हमें प्रकाश की ओर आगे बढ़ते रहना होगा।",
-        "ja" => "光に向かって進み続けなければならない。",
-        "ko" => "우리는 빛을 향해 계속 나아가야 한다.",
-        "zh" => "我们必须继续朝着光明前进。",
-        "off" => "Subtitles disabled",
-        _ => "We must keep moving forward toward the light.",
+    let preview_line = if active_sub == "off" {
+        "Subtitles disabled".to_string()
+    } else {
+        let cues = state.subtitle_cues.read();
+        active_subtitle_cue(&cues, (state.position_secs)(), delay_ms)
+            .map(str::to_string)
+            .or_else(|| cues.first().map(|c| c.text.clone()))
+            .unwrap_or_else(|| {
+                if !active_sub.is_empty() && active_sub != "off" {
+                    format!("Active track: {active_sub}")
+                } else {
+                    "Load an .srt or .vtt file to display real captions".to_string()
+                }
+            })
     };
 
     let eng_tracks = engine
@@ -85,20 +64,6 @@ pub fn SubtitlesPanel() -> Element {
     let sleep_rem = (state.sleep_timer_remaining_secs)();
 
     let q = (track_filter)().trim().to_ascii_lowercase();
-    let filtered_tracks: Vec<(usize, &str, &str, &str, bool)> = SUBTITLE_TRACKS
-        .into_iter()
-        .enumerate()
-        .filter(|(_, (id, code, label, _))| {
-            q.is_empty()
-                || id.contains(&q)
-                || code.to_ascii_lowercase().contains(&q)
-                || label.to_ascii_lowercase().contains(&q)
-        })
-        .map(|(orig_idx, (id, code, label, rtl))| (orig_idx, id, code, label, rtl))
-        .collect();
-    let is_custom_file = !SUBTITLE_TRACKS
-        .iter()
-        .any(|(id, _, _, _)| *id == active_sub.as_str());
 
     rsx! {
         section {
@@ -131,7 +96,7 @@ pub fn SubtitlesPanel() -> Element {
                                 input {
                                     class: "vlc-sub-search-input",
                                     r#type: "text",
-                                    placeholder: "Filter {SUBTITLE_TRACKS.len()} subtitle languages...",
+                                    placeholder: "Filter embedded or loaded tracks...",
                                     value: "{track_filter}",
                                     onfocus: move |_| state.input_focused.set(true),
                                     onblur: move |_| state.input_focused.set(false),
@@ -163,8 +128,15 @@ pub fn SubtitlesPanel() -> Element {
                                                 r#type: "file",
                                                 accept: ".srt,.vtt,.ass,.ssa",
                                                 onchange: move |evt| {
-                                                    let paths: Vec<PathBuf> = evt.files().into_iter().map(|f| f.path()).collect();
-                                                    crate::state::open_and_play_paths(state, engine, paths);
+                                                    #[cfg(target_arch = "wasm32")]
+                                                    {
+                                                        crate::web_media::load_web_subtitle_files(evt.files(), state);
+                                                    }
+                                                    #[cfg(not(target_arch = "wasm32"))]
+                                                    {
+                                                        let paths: Vec<PathBuf> = evt.files().into_iter().map(|f| f.path()).collect();
+                                                        crate::state::open_and_play_paths(state, engine, paths);
+                                                    }
                                                 },
                                             }
                                             FolderOpen { size: "13px" }
@@ -175,24 +147,52 @@ pub fn SubtitlesPanel() -> Element {
                             }
                         }
 
-                        // Scrollable language selector (real libmpv tracks when loaded, else built-in catalog)
-                        div { class: "vlc-sub-track-list", role: "group", aria_label: "Subtitle languages",
-                            if !real_sub_tracks.is_empty() {
-                                button {
-                                    r#type: "button",
-                                    class: if active_sub == "off" { "vlc-sub-track-row vlc-sub-track-active" } else { "vlc-sub-track-row" },
-                                    onclick: move |_| {
-                                        state.subtitle_track.set("off".to_string());
-                                        if let Some(eng) = engine {
-                                            eng.select_subtitle_track(None);
+                        // Real subtitle tracks only (OFF + loaded external .srt/.vtt + embedded libmpv tracks)
+                        div { class: "vlc-sub-track-list", role: "group", aria_label: "Subtitle tracks",
+                            button {
+                                r#type: "button",
+                                class: if active_sub == "off" { "vlc-sub-track-row vlc-sub-track-active" } else { "vlc-sub-track-row" },
+                                onclick: move |_| {
+                                    state.subtitle_track.set("off".to_string());
+                                    if let Some(eng) = engine {
+                                        eng.select_subtitle_track(None);
+                                    }
+                                },
+                                span { class: "vlc-sub-code vlc-mono", "OFF" }
+                                span { class: "vlc-sub-name", "Disabled (No Subtitles)" }
+                                if active_sub == "off" {
+                                    Check { size: "13px" }
+                                }
+                            }
+
+                            if let Some(ref ext_name) = loaded_sub_name {
+                                {
+                                    let ext_owned = ext_name.clone();
+                                    let is_sel = active_sub == ext_owned;
+                                    let matches_filter = q.is_empty() || ext_owned.to_ascii_lowercase().contains(&q);
+                                    if matches_filter {
+                                        rsx! {
+                                            button {
+                                                key: "sub-ext-{ext_owned}",
+                                                r#type: "button",
+                                                class: if is_sel { "vlc-sub-track-row vlc-sub-track-active" } else { "vlc-sub-track-row" },
+                                                onclick: move |_| {
+                                                    state.subtitle_track.set(ext_owned.clone());
+                                                },
+                                                span { class: "vlc-sub-code vlc-mono", "EXT" }
+                                                span { class: "vlc-sub-name", "{ext_name} ({cue_count} cues)" }
+                                                if is_sel {
+                                                    Check { size: "13px" }
+                                                }
+                                            }
                                         }
-                                    },
-                                    span { class: "vlc-sub-code vlc-mono", "OFF" }
-                                    span { class: "vlc-sub-name", "Disabled (No Subtitles)" }
-                                    if active_sub == "off" {
-                                        Check { size: "13px" }
+                                    } else {
+                                        rsx! {}
                                     }
                                 }
+                            }
+
+                            if !real_sub_tracks.is_empty() {
                                 for tr in real_sub_tracks.into_iter().filter(|t| {
                                     q.is_empty()
                                         || t.title.as_deref().unwrap_or("").to_ascii_lowercase().contains(&q)
@@ -227,33 +227,10 @@ pub fn SubtitlesPanel() -> Element {
                                         }
                                     }
                                 }
-                            } else {
-                                if is_custom_file {
-                                    div { class: "vlc-sub-track-row vlc-sub-track-active",
-                                        span { class: "vlc-sub-code vlc-mono", "EXT" }
-                                        span { class: "vlc-sub-name", "{active_sub}" }
-                                        Check { size: "13px" }
-                                    }
-                                }
-                                for (orig_idx, id, code, label, rtl) in filtered_tracks {
-                                    button {
-                                        key: "sub-{id}",
-                                        r#type: "button",
-                                        class: if active_sub == id { "vlc-sub-track-row vlc-sub-track-active" } else { "vlc-sub-track-row" },
-                                        onclick: move |_| {
-                                            state.subtitle_track.set(id.to_string());
-                                            if let Some(eng) = engine {
-                                                eng.select_subtitle_track(if id == "off" { None } else { Some(orig_idx as i64) });
-                                            }
-                                        },
-                                        span { class: "vlc-sub-code vlc-mono", "{code}" }
-                                        span { class: "vlc-sub-name", "{label}" }
-                                        if rtl {
-                                            span { class: "vlc-sub-rtl-tag", "RTL" }
-                                        }
-                                        if active_sub == id {
-                                            Check { size: "13px" }
-                                        }
+                            } else if loaded_sub_name.is_none() {
+                                div { class: "vlc-sub-online-match", style: "margin-top: 4px;",
+                                    span { class: "vlc-sub-online-file",
+                                        "No embedded subtitle tracks detected. Click Load .SRT or drop a .srt/.vtt file."
                                     }
                                 }
                             }
@@ -262,7 +239,7 @@ pub fn SubtitlesPanel() -> Element {
                         // Caption preview + integrated font size selector
                         div { class: "vlc-sub-section",
                             div { class: "vlc-eq-row",
-                                span { class: "vlc-sub-section-title", "Caption Preview" }
+                                span { class: "vlc-sub-section-title", "Caption Style" }
                                 div { class: "vlc-sub-size-group",
                                     for sz in [14u32, 18, 22] {
                                         button {
@@ -277,13 +254,12 @@ pub fn SubtitlesPanel() -> Element {
                             }
                             div {
                                 class: "vlc-sub-preview",
-                                dir: if is_rtl { "rtl" } else { "ltr" },
                                 style: "font-size: {font_px}px;",
                                 "{preview_line}"
                             }
                         }
 
-                        // Borderless Subtitle Sync section with full-width slider & 3-button bar
+                        // Subtitle Sync section with full-width slider & 3-button bar
                         div { class: "vlc-sub-section",
                             div { class: "vlc-eq-row",
                                 span { class: "vlc-sub-section-title", "Subtitle Sync" }
@@ -347,14 +323,6 @@ pub fn SubtitlesPanel() -> Element {
                                 }
                             }
                         }
-
-                        div { class: "vlc-sub-section",
-                            div { class: "vlc-sub-online-match",
-                                span { class: "vlc-sub-online-file",
-                                    "Drop or open a local .srt, .vtt, or .ass file to load external subtitles."
-                                }
-                            }
-                        }
                     }
                 }
 
@@ -396,22 +364,9 @@ pub fn SubtitlesPanel() -> Element {
                                 }
                             }
                         } else {
-                            for (idx, (id, label)) in AUDIO_TRACKS.into_iter().enumerate() {
-                                button {
-                                    key: "aud-{id}",
-                                    r#type: "button",
-                                    class: if active_audio == id { "vlc-track-row vlc-queue-item-active" } else { "vlc-track-row" },
-                                    onclick: move |_| {
-                                        state.audio_track.set(id.to_string());
-                                        if let Some(eng) = engine {
-                                            eng.select_audio_track(Some((idx + 1) as i64));
-                                        }
-                                    },
-                                    span { "{label}" }
-                                    if active_audio == id {
-                                        Badge { variant: BadgeVariant::Primary, "Active" }
-                                    }
-                                }
+                            div { class: "vlc-track-row vlc-queue-item-active",
+                                span { "Default Audio Track" }
+                                Badge { variant: BadgeVariant::Primary, "Active" }
                             }
                         }
 
@@ -429,6 +384,8 @@ pub fn SubtitlesPanel() -> Element {
                                     if let Some(eng) = engine {
                                         eng.set_audio_delay_ms(next);
                                     }
+                                    crate::web_media::apply_web_audio_delay(crate::web_media::WEB_VIDEO_ELEMENT_ID, next);
+                                    crate::web_media::apply_web_audio_delay(crate::web_media::WEB_AUDIO_ELEMENT_ID, next);
                                     state.show_osd("Audio Sync", format!("{next} ms"));
                                 },
                                 "-50 ms"
@@ -441,6 +398,8 @@ pub fn SubtitlesPanel() -> Element {
                                     if let Some(eng) = engine {
                                         eng.set_audio_delay_ms(0);
                                     }
+                                    crate::web_media::apply_web_audio_delay(crate::web_media::WEB_VIDEO_ELEMENT_ID, 0);
+                                    crate::web_media::apply_web_audio_delay(crate::web_media::WEB_AUDIO_ELEMENT_ID, 0);
                                     state.show_osd("Audio Sync", "0 ms");
                                 },
                                 "Reset"
@@ -454,6 +413,8 @@ pub fn SubtitlesPanel() -> Element {
                                     if let Some(eng) = engine {
                                         eng.set_audio_delay_ms(next);
                                     }
+                                    crate::web_media::apply_web_audio_delay(crate::web_media::WEB_VIDEO_ELEMENT_ID, next);
+                                    crate::web_media::apply_web_audio_delay(crate::web_media::WEB_AUDIO_ELEMENT_ID, next);
                                     state.show_osd("Audio Sync", format!("{next} ms"));
                                 },
                                 "+50 ms"

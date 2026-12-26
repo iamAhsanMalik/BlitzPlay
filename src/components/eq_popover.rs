@@ -13,18 +13,33 @@ fn sync_eq_to_engine(
     enabled: bool,
     preamp_db: f64,
     bands: &[crate::state::EqBand],
+    volume_pct: f64,
 ) {
+    let mut arr = [0.0_f64; 10];
+    for (slot, b) in arr.iter_mut().zip(bands.iter()) {
+        *slot = b.gain_db;
+    }
     if let Some(eng) = engine {
-        let mut arr = [0.0_f64; 10];
-        for (slot, b) in arr.iter_mut().zip(bands.iter()) {
-            *slot = b.gain_db;
-        }
         eng.set_eq(EqConfig {
             enabled,
             preamp_db,
             bands_db: arr,
         });
     }
+    crate::web_media::apply_web_audio_eq(
+        crate::web_media::WEB_VIDEO_ELEMENT_ID,
+        enabled,
+        preamp_db,
+        &arr,
+        volume_pct,
+    );
+    crate::web_media::apply_web_audio_eq(
+        crate::web_media::WEB_AUDIO_ELEMENT_ID,
+        enabled,
+        preamp_db,
+        &arr,
+        volume_pct,
+    );
 }
 
 fn sync_vfx_to_engine(engine: Option<PlayerContext>, vfx: VideoEffectsState) {
@@ -52,6 +67,28 @@ fn sync_spatializer_to_engine(engine: Option<PlayerContext>, spat: SpatializerSt
             wet: spat.wet.clamp(0.0, 1.0),
         });
     }
+    crate::web_media::apply_web_spatializer(
+        crate::web_media::WEB_VIDEO_ELEMENT_ID,
+        spat.enabled,
+        spat.size,
+        spat.width,
+        spat.wet,
+    );
+    crate::web_media::apply_web_spatializer(
+        crate::web_media::WEB_AUDIO_ELEMENT_ID,
+        spat.enabled,
+        spat.size,
+        spat.width,
+        spat.wet,
+    );
+}
+
+fn sync_audio_delay(engine: Option<PlayerContext>, delay_ms: i32) {
+    if let Some(eng) = engine {
+        eng.set_audio_delay_ms(delay_ms);
+    }
+    crate::web_media::apply_web_audio_delay(crate::web_media::WEB_VIDEO_ELEMENT_ID, delay_ms);
+    crate::web_media::apply_web_audio_delay(crate::web_media::WEB_AUDIO_ELEMENT_ID, delay_ms);
 }
 
 #[component]
@@ -102,7 +139,13 @@ pub fn EqualizerPopover() -> Element {
                                     aria_label: "Enable Equalizer",
                                     on_checked_change: move |val| {
                                         state.eq_enabled.set(val);
-                                        sync_eq_to_engine(engine, val, (state.eq_preamp_db)(), &state.eq_bands.read());
+                                        sync_eq_to_engine(
+                                            engine,
+                                            val,
+                                            (state.eq_preamp_db)(),
+                                            &state.eq_bands.read(),
+                                            (state.volume_pct)(),
+                                        );
                                     },
                                 }
                                 span { "10-Band EQ" }
@@ -117,7 +160,13 @@ pub fn EqualizerPopover() -> Element {
                                     for b in state.eq_bands.write().iter_mut() {
                                         b.gain_db = 0.0;
                                     }
-                                    sync_eq_to_engine(engine, (state.eq_enabled)(), 0.0, &state.eq_bands.read());
+                                    sync_eq_to_engine(
+                                        engine,
+                                        (state.eq_enabled)(),
+                                        0.0,
+                                        &state.eq_bands.read(),
+                                        (state.volume_pct)(),
+                                    );
                                 },
                                 RotateCcw { size: "12px" }
                                 span { "Reset" }
@@ -132,13 +181,22 @@ pub fn EqualizerPopover() -> Element {
                                     class: if preset == p { "vlc-chip vlc-chip-active" } else { "vlc-chip" },
                                     onclick: move |_| {
                                         state.eq_preset.set(p);
+                                        if p != EqPreset::Flat && !(state.eq_enabled)() {
+                                            state.eq_enabled.set(true);
+                                        }
                                         if let Some(gains) = p.default_gains() {
                                             let mut list = state.eq_bands.write();
                                             for (slot, gain) in list.iter_mut().zip(gains.iter()) {
                                                 slot.gain_db = *gain;
                                             }
                                         }
-                                        sync_eq_to_engine(engine, (state.eq_enabled)(), (state.eq_preamp_db)(), &state.eq_bands.read());
+                                        sync_eq_to_engine(
+                                            engine,
+                                            (state.eq_enabled)(),
+                                            (state.eq_preamp_db)(),
+                                            &state.eq_bands.read(),
+                                            (state.volume_pct)(),
+                                        );
                                     },
                                     "{p.label()}"
                                 }
@@ -156,9 +214,16 @@ pub fn EqualizerPopover() -> Element {
                                     step: 0.5,
                                     default_value: preamp,
                                     on_value_change: move |v: f64| {
+                                        state.eq_enabled.set(true);
                                         state.eq_preamp_db.set(v);
                                         state.eq_preset.set(EqPreset::Custom);
-                                        sync_eq_to_engine(engine, (state.eq_enabled)(), v, &state.eq_bands.read());
+                                        sync_eq_to_engine(
+                                            engine,
+                                            true,
+                                            v,
+                                            &state.eq_bands.read(),
+                                            (state.volume_pct)(),
+                                        );
                                     },
                                 }
                             }
@@ -169,7 +234,6 @@ pub fn EqualizerPopover() -> Element {
                             for (idx, band) in bands.into_iter().enumerate() {
                                 {
                                     let norm = ((band.gain_db + 12.0) / 24.0 * 100.0).clamp(0.0, 100.0);
-                                    // Avoid formatting -0.5 as "-0"
                                     let display_db = if band.gain_db.abs() < 0.5 { 0.0 } else { band.gain_db };
                                     rsx! {
                                         div { key: "{band.freq}", class: "vlc-eq-col",
@@ -179,18 +243,46 @@ pub fn EqualizerPopover() -> Element {
                                                 "data-testid": "eq-band-{idx}",
                                                 role: "slider",
                                                 tabindex: 0,
+                                                title: "Click to step or scroll wheel to adjust {band.freq}",
                                                 aria_label: "{band.freq}",
                                                 aria_valuemin: "-12",
                                                 aria_valuemax: "12",
                                                 aria_valuenow: "{band.gain_db:.1}",
                                                 onclick: move |_| {
+                                                    state.eq_enabled.set(true);
                                                     let cur = state.eq_bands.read().get(idx).map(|b| b.gain_db).unwrap_or(0.0);
                                                     let next = if cur >= 12.0 { -12.0 } else { (cur + 3.0).min(12.0) };
                                                     if let Some(slot) = state.eq_bands.write().get_mut(idx) {
                                                         slot.gain_db = next;
                                                     }
                                                     state.eq_preset.set(EqPreset::Custom);
-                                                    sync_eq_to_engine(engine, (state.eq_enabled)(), (state.eq_preamp_db)(), &state.eq_bands.read());
+                                                    sync_eq_to_engine(
+                                                        engine,
+                                                        true,
+                                                        (state.eq_preamp_db)(),
+                                                        &state.eq_bands.read(),
+                                                        (state.volume_pct)(),
+                                                    );
+                                                },
+                                                onwheel: move |evt| {
+                                                    evt.prevent_default();
+                                                    evt.stop_propagation();
+                                                    state.eq_enabled.set(true);
+                                                    let dy = evt.delta().strip_units().y;
+                                                    let delta = if dy < 0.0 { 1.0 } else { -1.0 };
+                                                    let cur = state.eq_bands.read().get(idx).map(|b| b.gain_db).unwrap_or(0.0);
+                                                    let next = (cur + delta).clamp(-12.0, 12.0);
+                                                    if let Some(slot) = state.eq_bands.write().get_mut(idx) {
+                                                        slot.gain_db = next;
+                                                    }
+                                                    state.eq_preset.set(EqPreset::Custom);
+                                                    sync_eq_to_engine(
+                                                        engine,
+                                                        true,
+                                                        (state.eq_preamp_db)(),
+                                                        &state.eq_bands.read(),
+                                                        (state.volume_pct)(),
+                                                    );
                                                 },
                                                 div {
                                                     class: "vlc-eq-bar-fill",
@@ -213,9 +305,7 @@ pub fn EqualizerPopover() -> Element {
                                     onclick: move |_| {
                                         let next = ((state.audio_delay_ms)() - 50).clamp(-2000, 2000);
                                         state.audio_delay_ms.set(next);
-                                        if let Some(eng) = engine {
-                                            eng.set_audio_delay_ms(next);
-                                        }
+                                        sync_audio_delay(engine, next);
                                     },
                                     "-50ms"
                                 }
@@ -226,9 +316,7 @@ pub fn EqualizerPopover() -> Element {
                                     onclick: move |_| {
                                         let next = ((state.audio_delay_ms)() + 50).clamp(-2000, 2000);
                                         state.audio_delay_ms.set(next);
-                                        if let Some(eng) = engine {
-                                            eng.set_audio_delay_ms(next);
-                                        }
+                                        sync_audio_delay(engine, next);
                                     },
                                     "+50ms"
                                 }
@@ -237,9 +325,7 @@ pub fn EqualizerPopover() -> Element {
                                     r#type: "button",
                                     onclick: move |_| {
                                         state.audio_delay_ms.set(0);
-                                        if let Some(eng) = engine {
-                                            eng.set_audio_delay_ms(0);
-                                        }
+                                        sync_audio_delay(engine, 0);
                                     },
                                     "0"
                                 }
@@ -288,7 +374,11 @@ pub fn EqualizerPopover() -> Element {
                                     step: 0.05,
                                     default_value: vfx.brightness,
                                     on_value_change: move |v: f64| {
-                                        state.video_effects.write().brightness = v;
+                                        {
+                                            let mut w = state.video_effects.write();
+                                            w.enabled = true;
+                                            w.brightness = v;
+                                        }
                                         sync_vfx_to_engine(engine, (state.video_effects)());
                                     },
                                 }
@@ -307,7 +397,11 @@ pub fn EqualizerPopover() -> Element {
                                     step: 0.05,
                                     default_value: vfx.contrast,
                                     on_value_change: move |v: f64| {
-                                        state.video_effects.write().contrast = v;
+                                        {
+                                            let mut w = state.video_effects.write();
+                                            w.enabled = true;
+                                            w.contrast = v;
+                                        }
                                         sync_vfx_to_engine(engine, (state.video_effects)());
                                     },
                                 }
@@ -326,7 +420,11 @@ pub fn EqualizerPopover() -> Element {
                                     step: 0.05,
                                     default_value: vfx.saturation,
                                     on_value_change: move |v: f64| {
-                                        state.video_effects.write().saturation = v;
+                                        {
+                                            let mut w = state.video_effects.write();
+                                            w.enabled = true;
+                                            w.saturation = v;
+                                        }
                                         sync_vfx_to_engine(engine, (state.video_effects)());
                                     },
                                 }
@@ -345,7 +443,11 @@ pub fn EqualizerPopover() -> Element {
                                     step: 5.0,
                                     default_value: vfx.hue_deg,
                                     on_value_change: move |v: f64| {
-                                        state.video_effects.write().hue_deg = v;
+                                        {
+                                            let mut w = state.video_effects.write();
+                                            w.enabled = true;
+                                            w.hue_deg = v;
+                                        }
                                         sync_vfx_to_engine(engine, (state.video_effects)());
                                     },
                                 }
@@ -364,7 +466,11 @@ pub fn EqualizerPopover() -> Element {
                                     step: 0.05,
                                     default_value: vfx.gamma,
                                     on_value_change: move |v: f64| {
-                                        state.video_effects.write().gamma = v;
+                                        {
+                                            let mut w = state.video_effects.write();
+                                            w.enabled = true;
+                                            w.gamma = v;
+                                        }
                                         sync_vfx_to_engine(engine, (state.video_effects)());
                                     },
                                 }
@@ -381,7 +487,11 @@ pub fn EqualizerPopover() -> Element {
                                         r#type: "button",
                                         class: if vfx.rotation == rot { "vlc-mini-btn vlc-chip-active" } else { "vlc-mini-btn" },
                                         onclick: move |_| {
-                                            state.video_effects.write().rotation = rot;
+                                            {
+                                                let mut w = state.video_effects.write();
+                                                w.enabled = true;
+                                                w.rotation = rot;
+                                            }
                                             sync_vfx_to_engine(engine, (state.video_effects)());
                                         },
                                         "{rot.degrees()}°"
@@ -391,8 +501,12 @@ pub fn EqualizerPopover() -> Element {
                                     r#type: "button",
                                     class: if vfx.flip_h { "vlc-mini-btn vlc-chip-active" } else { "vlc-mini-btn" },
                                     onclick: move |_| {
-                                        let cur = state.video_effects.read().flip_h;
-                                        state.video_effects.write().flip_h = !cur;
+                                        {
+                                            let mut w = state.video_effects.write();
+                                            w.enabled = true;
+                                            w.flip_h = !w.flip_h;
+                                        }
+                                        sync_vfx_to_engine(engine, (state.video_effects)());
                                     },
                                     "Flip H"
                                 }
@@ -400,8 +514,12 @@ pub fn EqualizerPopover() -> Element {
                                     r#type: "button",
                                     class: if vfx.flip_v { "vlc-mini-btn vlc-chip-active" } else { "vlc-mini-btn" },
                                     onclick: move |_| {
-                                        let cur = state.video_effects.read().flip_v;
-                                        state.video_effects.write().flip_v = !cur;
+                                        {
+                                            let mut w = state.video_effects.write();
+                                            w.enabled = true;
+                                            w.flip_v = !w.flip_v;
+                                        }
+                                        sync_vfx_to_engine(engine, (state.video_effects)());
                                     },
                                     "Flip V"
                                 }
@@ -448,7 +566,11 @@ pub fn EqualizerPopover() -> Element {
                                     step: 0.05,
                                     default_value: spat.size,
                                     on_value_change: move |v: f64| {
-                                        state.spatializer.write().size = v;
+                                        {
+                                            let mut w = state.spatializer.write();
+                                            w.enabled = true;
+                                            w.size = v;
+                                        }
                                         sync_spatializer_to_engine(engine, (state.spatializer)());
                                     },
                                 }
@@ -466,7 +588,11 @@ pub fn EqualizerPopover() -> Element {
                                     step: 0.5,
                                     default_value: spat.width,
                                     on_value_change: move |v: f64| {
-                                        state.spatializer.write().width = v;
+                                        {
+                                            let mut w = state.spatializer.write();
+                                            w.enabled = true;
+                                            w.width = v;
+                                        }
                                         sync_spatializer_to_engine(engine, (state.spatializer)());
                                     },
                                 }
@@ -484,7 +610,11 @@ pub fn EqualizerPopover() -> Element {
                                     step: 0.05,
                                     default_value: spat.wet,
                                     on_value_change: move |v: f64| {
-                                        state.spatializer.write().wet = v;
+                                        {
+                                            let mut w = state.spatializer.write();
+                                            w.enabled = true;
+                                            w.wet = v;
+                                        }
                                         sync_spatializer_to_engine(engine, (state.spatializer)());
                                     },
                                 }

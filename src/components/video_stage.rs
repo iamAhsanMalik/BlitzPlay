@@ -1,8 +1,9 @@
 #[cfg(not(target_arch = "wasm32"))]
 use crate::state::expand_tilde_path;
 use crate::state::{
-    exit_player_stage, format_time, set_volume_with_engine, to_engine_aspect, toggle_fullscreen,
-    toggle_play_current, use_player_state, AspectMode, MediaKind, PlaybackEngine, StageMode,
+    active_subtitle_cue, exit_player_stage, format_time, set_volume_with_engine, to_engine_aspect,
+    toggle_fullscreen, toggle_play_current, use_player_state, AspectMode, MediaKind,
+    PlaybackEngine, StageMode,
 };
 #[cfg(target_arch = "wasm32")]
 use crate::state::{DownloadJob, DownloadStatus};
@@ -13,6 +14,46 @@ use dioxus_blitzplay::{Player, PlayerContext};
 
 use dioxus_components::badge::{Badge, BadgeVariant};
 use dioxus_icons::lucide::{ArrowLeft, Download, Maximize2, Minimize2, X};
+
+/// Isolated caption overlay so `position_secs` ticks never force `VideoStage` (or `<video>`) to re-render.
+#[component]
+fn StageSubtitleOverlay(has_active_engine_media: bool) -> Element {
+    let state = use_player_state();
+    if has_active_engine_media {
+        return rsx! {};
+    }
+    let active_sub = state.subtitle_track.read().clone();
+    if active_sub == "off" {
+        return rsx! {};
+    }
+    let cues = state.subtitle_cues.read();
+    if cues.is_empty() {
+        return rsx! {};
+    }
+    let sub_delay = (state.subtitle_delay_ms)();
+    let sub_font = (state.subtitle_font_px)();
+    let pos = (state.position_secs)();
+    let Some(cue_text) = active_subtitle_cue(&cues, pos, sub_delay) else {
+        return rsx! {};
+    };
+    let cue_owned = cue_text.to_string();
+    let is_rtl = cue_owned.chars().any(|c| {
+        matches!(
+            c as u32,
+            0x0600..=0x06FF | 0x0750..=0x077F | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF
+        )
+    });
+
+    rsx! {
+        div {
+            class: "vlc-stage-caption",
+            "data-testid": "stage-subtitle-overlay",
+            dir: if is_rtl { "rtl" } else { "ltr" },
+            style: "font-size: {sub_font}px; white-space: pre-line;",
+            "{cue_owned}"
+        }
+    }
+}
 
 #[component]
 pub fn VideoStage() -> Element {
@@ -27,9 +68,6 @@ pub fn VideoStage() -> Element {
     let loop_b = (state.loop_b)();
     let aspect = (state.aspect_mode)();
     let vfx = (state.video_effects)();
-    let active_sub = state.subtitle_track.read().clone();
-    let sub_font = (state.subtitle_font_px)();
-    let sub_delay = (state.subtitle_delay_ms)();
     let vfx_style = format!(
         "filter: {}; transform: {};",
         vfx.css_filter(),
@@ -37,7 +75,18 @@ pub fn VideoStage() -> Element {
     );
     let mut osd_visible = use_signal(|| true);
     let has_active_engine_media = engine.is_some_and(|eng| (eng.state)().source.is_some());
-    let web_video_src = if cfg!(target_arch = "wasm32") && current.kind == MediaKind::Video {
+    let web_embed_src = if cfg!(target_arch = "wasm32") {
+        current
+            .source_uri
+            .as_deref()
+            .and_then(crate::web_media::web_embed_url)
+    } else {
+        None
+    };
+    let web_video_src = if cfg!(target_arch = "wasm32")
+        && web_embed_src.is_none()
+        && current.kind == MediaKind::Video
+    {
         current
             .source_uri
             .as_deref()
@@ -51,7 +100,8 @@ pub fn VideoStage() -> Element {
         _ => "contain",
     };
     let show_video_backdrop =
-        !((has_active_engine_media || web_video_src.is_some()) && current.kind == MediaKind::Video);
+        !((has_active_engine_media || web_video_src.is_some() || web_embed_src.is_some())
+            && current.kind == MediaKind::Video);
 
     let stage_class = match mode {
         StageMode::Fullscreen => "vlc-video-stage vlc-video-stage-fullscreen",
@@ -130,8 +180,19 @@ pub fn VideoStage() -> Element {
                         state.show_osd("Wheel", format!("Vol {next:.0}%"));
                     }
                 },
-                if let Some(src) = web_video_src.clone() {
+                if let Some(embed) = web_embed_src.clone() {
+                    iframe {
+                        key: "webembed-{embed}",
+                        class: "vlc-web-video",
+                        src: "{embed}",
+                        title: "{current.title}",
+                        allow: "autoplay; encrypted-media; fullscreen; picture-in-picture",
+                        allowfullscreen: true,
+                        style: "width: 100%; height: 100%; border: 0; display: block; background: #000;",
+                    }
+                } else if let Some(src) = web_video_src.clone() {
                     video {
+                        key: "webvid-{src}",
                         id: "{crate::web_media::WEB_VIDEO_ELEMENT_ID}",
                         class: "vlc-web-video",
                         src: "{src}",
@@ -153,6 +214,39 @@ pub fn VideoStage() -> Element {
                                     v <= 0.1,
                                     sp,
                                 );
+                                // Re-apply active Web Audio DSP if user enabled non-default EQ/Spatializer/Delay
+                                let eq_en = (state.eq_enabled)();
+                                let preamp = (state.eq_preamp_db)();
+                                let mut arr = [0.0_f64; 10];
+                                for (slot, b) in arr.iter_mut().zip(state.eq_bands.read().iter()) {
+                                    *slot = b.gain_db;
+                                }
+                                if eq_en && (preamp.abs() > 0.05 || arr.iter().any(|g| g.abs() > 0.05)) {
+                                    crate::web_media::apply_web_audio_eq(
+                                        crate::web_media::WEB_VIDEO_ELEMENT_ID,
+                                        eq_en,
+                                        preamp,
+                                        &arr,
+                                        v,
+                                    );
+                                }
+                                let spat = (state.spatializer)();
+                                if spat.enabled {
+                                    crate::web_media::apply_web_spatializer(
+                                        crate::web_media::WEB_VIDEO_ELEMENT_ID,
+                                        true,
+                                        spat.size,
+                                        spat.width,
+                                        spat.wet,
+                                    );
+                                }
+                                let delay_ms = (state.audio_delay_ms)();
+                                if delay_ms > 0 {
+                                    crate::web_media::apply_web_audio_delay(
+                                        crate::web_media::WEB_VIDEO_ELEMENT_ID,
+                                        delay_ms,
+                                    );
+                                }
                                 if p > 0.5 {
                                     crate::web_media::seek_media_element(
                                         crate::web_media::WEB_VIDEO_ELEMENT_ID,
@@ -363,28 +457,7 @@ pub fn VideoStage() -> Element {
                     }
                 }
 
-                if active_sub != "off" && !has_active_engine_media {
-                    div {
-                        class: "vlc-stage-caption",
-                        "data-testid": "stage-subtitle-overlay",
-                        dir: if active_sub == "ur" || active_sub == "ar" { "rtl" } else { "ltr" },
-                        style: "font-size: {sub_font}px;",
-                        if active_sub == "ur" {
-                            "ہمیں روشنی کی طرف بڑھنا ہوگا۔"
-                        } else if active_sub == "ar" {
-                            "يجب أن نمضي قدماً نحو النور."
-                        } else if active_sub == "es" {
-                            "Debemos seguir adelante hacia la luz."
-                        } else {
-                            "We must keep moving forward toward the light."
-                        }
-                        if sub_delay != 0 {
-                            span { class: "vlc-bidi-ltr", style: "font-size: 0.7rem; opacity: 0.75; margin-inline-start: 8px;",
-                                "({sub_delay:+}ms)"
-                            }
-                        }
-                    }
-                }
+                StageSubtitleOverlay { has_active_engine_media }
             }
         }
     }

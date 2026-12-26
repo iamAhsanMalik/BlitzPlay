@@ -334,7 +334,7 @@ fn AppShell() -> Element {
                 let idx = (state.active_index)();
                 if state.settings.read().remember_playback_pos {
                     let should_write = state.library.read().get(idx).is_some_and(|m| {
-                        (m.resume_pct - pct).abs() >= 1.0 || (pct >= 95.0 && !m.watched)
+                        (m.resume_pct - pct).abs() >= 5.0 || (pct >= 95.0 && !m.watched)
                     });
                     if should_write {
                         if let Some(item) = state.library.write().get_mut(idx) {
@@ -521,21 +521,20 @@ fn AppShell() -> Element {
                             }
                         }
                         Key::Character(ref c) if c.eq_ignore_ascii_case("v") => {
-                            let next = match (state.subtitle_track)().as_str() {
-                                "en" => "ur",
-                                "ur" => "ar",
-                                "ar" => "off",
-                                _ => "en",
-                            };
-                            state.subtitle_track.set(next.to_string());
-                            let eng_id = match next {
-                                "en" => Some(1),
-                                "ur" => Some(2),
-                                "ar" => Some(3),
-                                _ => None,
-                            };
-                            engine.select_subtitle_track(eng_id);
-                            state.show_osd("V", format!("Subtitles: {next}"));
+                            let cur = (state.subtitle_track)();
+                            if cur != "off" {
+                                state.subtitle_track.set("off".to_string());
+                                engine.select_subtitle_track(None);
+                                state.show_osd("V", "Subtitles: Off");
+                            } else {
+                                let loaded = state.loaded_subtitle_name.read().clone();
+                                if let Some(ext) = loaded {
+                                    state.subtitle_track.set(ext.clone());
+                                    state.show_osd("V", format!("Subtitles: {ext}"));
+                                } else {
+                                    state.show_osd("V", "No subtitle file loaded (.srt/.vtt)");
+                                }
+                            }
                         }
                         Key::Character(ref c) if c.eq_ignore_ascii_case("b") => {
                             let next = match (state.audio_track)().as_str() {
@@ -714,6 +713,7 @@ fn AppShell() -> Element {
                     if let Some(src) = audio_src {
                         rsx! {
                             audio {
+                                key: "webaud-{src}",
                                 id: "{crate::web_media::WEB_AUDIO_ELEMENT_ID}",
                                 src: "{src}",
                                 autoplay: true,
