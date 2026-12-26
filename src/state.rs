@@ -306,6 +306,7 @@ pub struct SettingsState {
     pub resume_behavior: String,
     pub start_paused: bool,
     pub autoplay_next: bool,
+    pub seek_step_secs: u32,
     pub replay_gain: String,
     // Video
     pub hw_accel: String,
@@ -381,6 +382,7 @@ impl Default for SettingsState {
             resume_behavior: "Ask".to_string(),
             start_paused: false,
             autoplay_next: true,
+            seek_step_secs: 5,
             replay_gain: "Track".to_string(),
             hw_accel: "Auto (VA-API / Metal / D3D11)".to_string(),
             deinterlace: "Auto".to_string(),
@@ -428,7 +430,7 @@ pub struct PlaylistEntry {
     pub id: String,
     pub name: String,
     pub description: String,
-    pub item_ids: Vec<&'static str>,
+    pub item_ids: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -696,6 +698,10 @@ pub struct PlayerState {
     pub context_menu_pos: Signal<(f64, f64)>,
     pub downloads: Signal<Vec<DownloadJob>>,
     pub dl_speed_limit_mbps: Signal<Option<u32>>,
+    pub input_focused: Signal<bool>,
+    pub last_nonzero_vol: Signal<f64>,
+    pub audio_delay_ms: Signal<i32>,
+    pub sleep_timer_remaining_secs: Signal<Option<u32>>,
 }
 
 impl PlayerState {
@@ -766,19 +772,31 @@ impl PlayerState {
                     id: "favorites".to_string(),
                     name: "Favorites".to_string(),
                     description: "Starred movies & hi-res audio sessions".to_string(),
-                    item_ids: vec!["sintel", "midnight-synth", "lofi-rain"],
+                    item_ids: vec![
+                        "sintel".to_string(),
+                        "midnight-synth".to_string(),
+                        "lofi-rain".to_string(),
+                    ],
                 },
                 PlaylistEntry {
                     id: "4k-hdr".to_string(),
                     name: "4K HDR Showcase".to_string(),
                     description: "Reference open movies for color & surround checks".to_string(),
-                    item_ids: vec!["sintel", "tears-of-steel", "big-buck-bunny"],
+                    item_ids: vec![
+                        "sintel".to_string(),
+                        "tears-of-steel".to_string(),
+                        "big-buck-bunny".to_string(),
+                    ],
                 },
                 PlaylistEntry {
                     id: "late-night-flac".to_string(),
                     name: "Late Night FLAC".to_string(),
                     description: "Lossless 24-bit & 96kHz chill queue".to_string(),
-                    item_ids: vec!["midnight-synth", "lofi-rain", "acoustic-dawn"],
+                    item_ids: vec![
+                        "midnight-synth".to_string(),
+                        "lofi-rain".to_string(),
+                        "acoustic-dawn".to_string(),
+                    ],
                 },
             ]),
             pinned_folders: Signal::new(vec![
@@ -854,6 +872,10 @@ impl PlayerState {
             dl_speed_limit_mbps: Signal::new(None),
             drag_active: Signal::new(false),
             context_menu_pos: Signal::new((160.0, 120.0)),
+            input_focused: Signal::new(false),
+            last_nonzero_vol: Signal::new(100.0),
+            audio_delay_ms: Signal::new(0),
+            sleep_timer_remaining_secs: Signal::new(None),
         }
     }
 
@@ -992,7 +1014,12 @@ impl PlaybackEngine for PlayerState {
     }
 
     fn set_volume(&mut self, volume_pct: f64) {
-        self.volume_pct.set(volume_pct.clamp(0.0, 200.0));
+        let max_v = f64::from(self.settings.read().max_volume_pct.max(100));
+        let clamped = volume_pct.clamp(0.0, max_v);
+        if clamped > 0.1 {
+            self.last_nonzero_vol.set(clamped);
+        }
+        self.volume_pct.set(clamped);
     }
 }
 
@@ -1003,6 +1030,178 @@ pub struct LocalIngestResult {
     pub subtitle_paths: Vec<std::path::PathBuf>,
 }
 
+/// Expands a leading `~` (e.g. `~/Videos/BlitzPlay Recordings` or `~\Videos`) into the user's home directory.
+pub fn expand_tilde_path(raw: &str) -> std::path::PathBuf {
+    let trimmed = raw.trim();
+    if trimmed == "~" || trimmed.starts_with("~/") || trimmed.starts_with("~\\") {
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(std::path::PathBuf::from);
+        if let Some(base) = home {
+            let rest = trimmed
+                .strip_prefix("~/")
+                .or_else(|| trimmed.strip_prefix("~\\"))
+                .unwrap_or("");
+            if rest.is_empty() {
+                return base;
+            }
+            return base.join(rest);
+        }
+    }
+    std::path::PathBuf::from(trimmed)
+}
+
+/// Converts UI `AspectMode` into the `dioxus_blitzplay` engine `AspectMode`.
+pub fn to_engine_aspect(aspect: AspectMode) -> dioxus_blitzplay::core::AspectMode {
+    match aspect {
+        AspectMode::Ratio16x9 => dioxus_blitzplay::core::AspectMode::Ratio16x9,
+        AspectMode::Ratio21x9 => dioxus_blitzplay::core::AspectMode::Ratio21x9,
+        AspectMode::Ratio4x3 => dioxus_blitzplay::core::AspectMode::Ratio4x3,
+        AspectMode::Fill => dioxus_blitzplay::core::AspectMode::Fill,
+    }
+}
+
+/// Sets interface language and updates `layout_dir` automatically for RTL locales.
+pub fn set_language_with_dir(mut state: PlayerState, lang: impl Into<String>) {
+    let lang = lang.into();
+    let is_rtl = lang.starts_with("Urdu")
+        || lang.starts_with("Arabic")
+        || lang.starts_with("Farsi")
+        || lang.starts_with("Persian")
+        || lang.starts_with("Hebrew");
+    state.settings.write().language = lang;
+    state.layout_dir.set(if is_rtl {
+        LayoutDir::Rtl
+    } else {
+        LayoutDir::Ltr
+    });
+}
+
+/// Configures the sleep timer label and initializes the countdown seconds when timed.
+pub fn set_sleep_timer(mut state: PlayerState, choice: &str) {
+    state.sleep_timer.set(choice.to_string());
+    let secs = match choice {
+        "15 min" => Some(15 * 60),
+        "30 min" => Some(30 * 60),
+        "60 min" => Some(60 * 60),
+        _ => None,
+    };
+    state.sleep_timer_remaining_secs.set(secs);
+}
+
+/// Clamps and normalizes an A-B loop pair so `b > a` within `[0.0, duration_secs]`.
+pub fn normalize_ab_loop(
+    a: Option<f64>,
+    b: Option<f64>,
+    duration_secs: f64,
+) -> (Option<f64>, Option<f64>) {
+    let dur = duration_secs.max(1.0);
+    match (a, b) {
+        (None, _) => (None, None),
+        (Some(av), None) => (Some(av.clamp(0.0, dur)), None),
+        (Some(av), Some(bv)) => {
+            let ca = av.clamp(0.0, dur);
+            let cb = bv.clamp(0.0, dur);
+            if (cb - ca).abs() < 0.25 {
+                let bumped = (ca + 5.0).min(dur);
+                if bumped > ca + 0.1 {
+                    (Some(ca), Some(bumped))
+                } else {
+                    (Some(ca), None)
+                }
+            } else if cb < ca {
+                (Some(cb), Some(ca))
+            } else {
+                (Some(ca), Some(cb))
+            }
+        }
+    }
+}
+
+/// Keeps `control_bar_profile` (Minimal/Standard/Pro) in sync with `active_profile_idx`.
+pub fn sync_control_bar_profile(mut state: PlayerState, profile: ControlBarProfile) {
+    state.control_bar_profile.set(profile);
+    let len = state.profiles.read().len();
+    if len == 0 {
+        return;
+    }
+    let idx = match profile {
+        ControlBarProfile::Standard => 0,
+        ControlBarProfile::Minimal => 1.min(len - 1),
+        ControlBarProfile::Pro => 4.min(len - 1),
+    };
+    state.active_profile_idx.set(idx);
+}
+
+/// Keeps `active_profile_idx` in sync with `control_bar_profile` (two-way sync).
+pub fn set_active_profile_idx_synced(mut state: PlayerState, idx: usize) {
+    let len = state.profiles.read().len();
+    let safe_idx = idx.min(len.saturating_sub(1));
+    state.active_profile_idx.set(safe_idx);
+    let bar_prof = match safe_idx {
+        1 => ControlBarProfile::Minimal,
+        4 => ControlBarProfile::Pro,
+        _ => ControlBarProfile::Standard,
+    };
+    state.control_bar_profile.set(bar_prof);
+}
+
+/// Toggles mute using shared `last_nonzero_vol` and synchronizes with `PlayerContext`.
+pub fn toggle_mute_with_engine(
+    state: PlayerState,
+    engine: Option<dioxus_blitzplay::PlayerContext>,
+) -> f64 {
+    if (state.volume_pct)() > 0.1 {
+        set_volume_with_engine(state, engine, 0.0);
+        0.0
+    } else {
+        let max_v = f64::from(state.settings.read().max_volume_pct.max(100));
+        let restore = (state.last_nonzero_vol)().clamp(10.0, max_v);
+        set_volume_with_engine(state, engine, restore);
+        restore
+    }
+}
+
+/// Stops playback, clears any active A-B loop, and resets position to 0 in both UI and engine.
+pub fn stop_playback_with_engine(
+    mut state: PlayerState,
+    engine: Option<dioxus_blitzplay::PlayerContext>,
+) {
+    state.is_playing.set(false);
+    state.position_secs.set(0.0);
+    state.loop_a.set(None);
+    state.loop_b.set(None);
+    if let Some(eng) = engine {
+        eng.set_ab_loop(dioxus_blitzplay::core::AbLoop {
+            a_secs: None,
+            b_secs: None,
+        });
+        eng.stop();
+    }
+}
+
+/// Computes the next track index honoring `shuffle` (avoids repeating the same track when `total > 1`).
+pub fn compute_next_index(cur: usize, total: usize, shuffle: bool, forward: bool) -> usize {
+    if total <= 1 {
+        return 0;
+    }
+    if shuffle {
+        let step = (total / 2).max(1) + usize::from(forward);
+        let candidate = (cur + step) % total;
+        if candidate == cur {
+            (cur + 1) % total
+        } else {
+            candidate
+        }
+    } else if forward {
+        (cur + 1) % total
+    } else if cur == 0 {
+        total - 1
+    } else {
+        cur - 1
+    }
+}
+
 /// Loads and starts playing the library item at `idx` in both UI state and `PlayerContext` (`libmpv`).
 pub fn play_item_at(
     mut state: PlayerState,
@@ -1010,18 +1209,74 @@ pub fn play_item_at(
     idx: usize,
     seek_secs: Option<f64>,
 ) {
-    let item = {
+    let (safe_idx, item) = {
         let lib = state.library.read();
         if lib.is_empty() {
             return;
         }
-        lib[idx.min(lib.len() - 1)].clone()
+        let clamped = idx.min(lib.len() - 1);
+        (clamped, lib[clamped].clone())
     };
 
-    let start_pos = seek_secs.unwrap_or(0.0).max(0.0);
-    state.active_index.set(idx);
+    // Clear any A-B loop from the previous track
+    state.loop_a.set(None);
+    state.loop_b.set(None);
+    state.resume_pill_dismissed.set(false);
+
+    // Apply matching Show Preset if configured for this item's folder/studio/subtitle
+    let matched_preset = state
+        .show_presets
+        .read()
+        .iter()
+        .find(|p| {
+            let needle = p.folder.trim().to_ascii_lowercase();
+            if needle.is_empty() {
+                return false;
+            }
+            item.source_uri
+                .as_deref()
+                .is_some_and(|u| u.to_ascii_lowercase().contains(&needle))
+                || item.subtitle.to_ascii_lowercase().contains(&needle)
+                || item.artist_or_studio.to_ascii_lowercase().contains(&needle)
+                || item.title.to_ascii_lowercase().contains(&needle)
+        })
+        .cloned();
+
+    if let Some(preset) = matched_preset {
+        state.subtitle_delay_ms.set(preset.subtitle_delay_ms);
+        state.audio_delay_ms.set(preset.audio_delay_ms);
+        state.subtitle_font_px.set(preset.subtitle_font_px);
+        state.subtitle_track.set(preset.subtitle_track);
+        state.audio_track.set(preset.audio_track);
+        state.playback_speed.set(preset.playback_speed);
+    }
+
+    let (resume_always, remember_pos, start_paused) = {
+        let cfg = state.settings.read();
+        (
+            cfg.resume_behavior == "Always",
+            cfg.remember_playback_pos,
+            cfg.start_paused,
+        )
+    };
+
+    let auto_resume = if seek_secs.is_none()
+        && resume_always
+        && remember_pos
+        && item.resume_pct > 1.0
+        && item.resume_pct < 95.0
+    {
+        Some((f64::from(item.duration_secs) * item.resume_pct / 100.0).max(0.0))
+    } else {
+        None
+    };
+
+    let start_pos = seek_secs.or(auto_resume).unwrap_or(0.0).max(0.0);
+    let should_play = !(start_paused && seek_secs.is_none());
+
+    state.active_index.set(safe_idx);
     state.position_secs.set(start_pos);
-    state.is_playing.set(true);
+    state.is_playing.set(should_play);
     if item.kind == MediaKind::Video {
         state.stage_visible.set(true);
         if (state.stage_mode)() == StageMode::Library {
@@ -1030,16 +1285,30 @@ pub fn play_item_at(
     }
 
     if let Some(eng) = engine {
+        eng.set_ab_loop(dioxus_blitzplay::core::AbLoop {
+            a_secs: None,
+            b_secs: None,
+        });
         if let Some(src) = item.to_media_source() {
             let vol = (state.volume_pct)();
             let speed = (state.playback_speed)();
+            let sub_delay = (state.subtitle_delay_ms)();
+            let aud_delay = (state.audio_delay_ms)();
+            let aspect = (state.aspect_mode)();
             eng.load(src);
             eng.set_volume(vol);
             if (eng.state)().muted != (vol <= 0.1) {
                 eng.toggle_mute();
             }
             eng.set_speed(speed);
-            eng.play();
+            eng.set_aspect(to_engine_aspect(aspect));
+            eng.set_subtitle_delay_ms(sub_delay);
+            eng.set_audio_delay_ms(aud_delay);
+            if should_play {
+                eng.play();
+            } else {
+                eng.pause();
+            }
             if start_pos > 0.5 {
                 eng.seek(start_pos);
             }
@@ -1050,7 +1319,11 @@ pub fn play_item_at(
                 "Click Open (Ctrl+O) or drop a local video/music file to play",
             );
         } else {
-            eng.play();
+            if should_play {
+                eng.play();
+            } else {
+                eng.pause();
+            }
             if start_pos > 0.5 {
                 eng.seek(start_pos);
             }
@@ -1078,12 +1351,16 @@ pub fn toggle_play_current(
             if needs_load {
                 let vol = (state.volume_pct)();
                 let speed = (state.playback_speed)();
+                let aspect = (state.aspect_mode)();
                 eng.load(src);
                 eng.set_volume(vol);
                 if (eng.state)().muted != (vol <= 0.1) {
                     eng.toggle_mute();
                 }
                 eng.set_speed(speed);
+                eng.set_aspect(to_engine_aspect(aspect));
+                eng.set_subtitle_delay_ms((state.subtitle_delay_ms)());
+                eng.set_audio_delay_ms((state.audio_delay_ms)());
             }
             eng.play();
             state.is_playing.set(true);
@@ -1106,34 +1383,39 @@ pub fn toggle_play_current(
     }
 }
 
-/// Advances to the next item in the library and loads/plays it in `PlayerContext`.
+/// Advances to the next item in the library (honoring shuffle) and loads/plays it in `PlayerContext`.
 pub fn play_next_item(state: PlayerState, engine: Option<dioxus_blitzplay::PlayerContext>) {
     let total = state.library.read().len();
     if total == 0 {
         return;
     }
-    let next = ((state.active_index)() + 1) % total;
+    let next = compute_next_index((state.active_index)(), total, (state.queue_shuffle)(), true);
     play_item_at(state, engine, next, None);
 }
 
-/// Moves to the previous item in the library and loads/plays it in `PlayerContext`.
+/// Moves to the previous item in the library (honoring shuffle) and loads/plays it in `PlayerContext`.
 pub fn play_prev_item(state: PlayerState, engine: Option<dioxus_blitzplay::PlayerContext>) {
     let total = state.library.read().len();
     if total == 0 {
         return;
     }
-    let cur = (state.active_index)();
-    let prev = if cur == 0 { total - 1 } else { cur - 1 };
+    let prev = compute_next_index(
+        (state.active_index)(),
+        total,
+        (state.queue_shuffle)(),
+        false,
+    );
     play_item_at(state, engine, prev, None);
 }
 
-/// Updates volume in both UI state and `PlayerContext` (syncing mute state when volume hits 0).
+/// Updates volume in both UI state and `PlayerContext` (clamping to `settings.max_volume_pct` and syncing mute state).
 pub fn set_volume_with_engine(
     mut state: PlayerState,
     engine: Option<dioxus_blitzplay::PlayerContext>,
     volume_pct: f64,
 ) {
-    let clamped = volume_pct.clamp(0.0, 200.0);
+    let max_v = f64::from(state.settings.read().max_volume_pct.max(100));
+    let clamped = volume_pct.clamp(0.0, max_v);
     state.set_volume(clamped);
     if let Some(eng) = engine {
         eng.set_volume(clamped);
@@ -1151,17 +1433,36 @@ pub fn open_and_play_paths(
     paths: Vec<std::path::PathBuf>,
 ) -> usize {
     let res = state.ingest_local_paths(paths);
+    if res.added_media > 0 {
+        state.loop_a.set(None);
+        state.loop_b.set(None);
+        state.resume_pill_dismissed.set(false);
+    }
     if let Some(eng) = engine {
         if let Some(first_media) = res.first_media_path {
             let vol = (state.volume_pct)();
             let speed = (state.playback_speed)();
+            let aspect = (state.aspect_mode)();
+            let start_paused = state.settings.read().start_paused;
+            eng.set_ab_loop(dioxus_blitzplay::core::AbLoop {
+                a_secs: None,
+                b_secs: None,
+            });
             eng.load(dioxus_blitzplay::core::MediaSource::LocalFile(first_media));
             eng.set_volume(vol);
             if (eng.state)().muted != (vol <= 0.1) {
                 eng.toggle_mute();
             }
             eng.set_speed(speed);
-            eng.play();
+            eng.set_aspect(to_engine_aspect(aspect));
+            eng.set_subtitle_delay_ms((state.subtitle_delay_ms)());
+            eng.set_audio_delay_ms((state.audio_delay_ms)());
+            if start_paused {
+                eng.pause();
+                state.is_playing.set(false);
+            } else {
+                eng.play();
+            }
         }
         for sub_path in res.subtitle_paths {
             eng.add_subtitle_file(&sub_path);
@@ -1183,44 +1484,44 @@ pub fn format_time(secs: u32) -> String {
 fn default_eq_bands() -> Vec<EqBand> {
     vec![
         EqBand {
-            freq: "60 Hz",
-            gain_db: 2.0,
-        },
-        EqBand {
-            freq: "170 Hz",
-            gain_db: 1.5,
-        },
-        EqBand {
-            freq: "310 Hz",
+            freq: "31 Hz",
             gain_db: 0.0,
         },
         EqBand {
-            freq: "600 Hz",
-            gain_db: -0.5,
+            freq: "62 Hz",
+            gain_db: 0.0,
+        },
+        EqBand {
+            freq: "125 Hz",
+            gain_db: 0.0,
+        },
+        EqBand {
+            freq: "250 Hz",
+            gain_db: 0.0,
+        },
+        EqBand {
+            freq: "500 Hz",
+            gain_db: 0.0,
         },
         EqBand {
             freq: "1 kHz",
-            gain_db: 0.5,
+            gain_db: 0.0,
         },
         EqBand {
-            freq: "3 kHz",
-            gain_db: 1.5,
+            freq: "2 kHz",
+            gain_db: 0.0,
         },
         EqBand {
-            freq: "6 kHz",
-            gain_db: 2.5,
+            freq: "4 kHz",
+            gain_db: 0.0,
         },
         EqBand {
-            freq: "12 kHz",
-            gain_db: 3.0,
-        },
-        EqBand {
-            freq: "14 kHz",
-            gain_db: 2.0,
+            freq: "8 kHz",
+            gain_db: 0.0,
         },
         EqBand {
             freq: "16 kHz",
-            gain_db: 1.0,
+            gain_db: 0.0,
         },
     ]
 }
@@ -1417,5 +1718,50 @@ mod playback_source_tests {
         assert!(items
             .iter()
             .all(|m| m.source_uri.is_none() && m.to_media_source().is_none()));
+    }
+
+    #[test]
+    fn expand_tilde_path_expands_home_and_keeps_absolute_paths() {
+        let abs = expand_tilde_path("/tmp/blitzplay");
+        assert_eq!(abs, std::path::PathBuf::from("/tmp/blitzplay"));
+        let tilde = expand_tilde_path("~/Videos/BlitzPlay Recordings");
+        assert!(!tilde.to_string_lossy().starts_with("~/"));
+        assert!(tilde.to_string_lossy().ends_with("BlitzPlay Recordings"));
+    }
+
+    #[test]
+    fn normalize_ab_loop_orders_and_clamps_points() {
+        assert_eq!(
+            normalize_ab_loop(Some(80.0), Some(20.0), 100.0),
+            (Some(20.0), Some(80.0))
+        );
+        assert_eq!(
+            normalize_ab_loop(Some(-5.0), Some(250.0), 100.0),
+            (Some(0.0), Some(100.0))
+        );
+        assert_eq!(
+            normalize_ab_loop(Some(50.0), Some(50.0), 100.0),
+            (Some(50.0), Some(55.0))
+        );
+        assert_eq!(normalize_ab_loop(None, Some(20.0), 100.0), (None, None));
+    }
+
+    #[test]
+    fn compute_next_index_handles_shuffle_and_wraparound() {
+        assert_eq!(compute_next_index(0, 5, false, true), 1);
+        assert_eq!(compute_next_index(4, 5, false, true), 0);
+        assert_eq!(compute_next_index(0, 5, false, false), 4);
+        let shuf = compute_next_index(1, 5, true, true);
+        assert_ne!(shuf, 1);
+        assert!(shuf < 5);
+    }
+
+    #[test]
+    fn default_eq_bands_match_iso_10_band_flat_spec() {
+        let bands = default_eq_bands();
+        assert_eq!(bands.len(), 10);
+        assert_eq!(bands[0].freq, "31 Hz");
+        assert_eq!(bands[9].freq, "16 kHz");
+        assert!(bands.iter().all(|b| b.gain_db == 0.0));
     }
 }
