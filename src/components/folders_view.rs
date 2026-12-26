@@ -12,18 +12,31 @@ pub fn FoldersView() -> Element {
     let is_pinned = pinned.contains(&current_folder);
     let library = state.library.read().clone();
 
+    let video_count = library
+        .iter()
+        .filter(|i| i.kind == MediaKind::Video)
+        .count();
+    let audio_count = library
+        .iter()
+        .filter(|i| i.kind == MediaKind::Audio)
+        .count();
+    let total_count = library.len();
     let folders = [
         (
-            "~/Videos/Open Movies",
-            "4K HDR & Open Cinema",
+            "~/Videos",
+            format!("{video_count} video file(s)"),
             MediaKind::Video,
         ),
         (
-            "~/Music/FLAC Sessions",
-            "24-bit & 96kHz Lossless",
+            "~/Music",
+            format!("{audio_count} audio track(s)"),
             MediaKind::Audio,
         ),
-        ("~/Downloads", "All local media", MediaKind::Video),
+        (
+            "~/Downloads",
+            format!("{total_count} loaded media item(s)"),
+            MediaKind::Video,
+        ),
     ];
 
     let files: Vec<(usize, _)> = library
@@ -107,6 +120,12 @@ pub fn FoldersView() -> Element {
             }
 
             // File rows inside selected folder
+            if files.is_empty() {
+                div { class: "vlc-empty-banner",
+                    Folder { size: "16px" }
+                    span { "No media files in this folder yet. Open local files from the top bar or Home to populate it." }
+                }
+            } else {
             div { class: "vlc-recent-list",
                 for (idx, item) in files {
                     div { key: "ff-{item.id}", class: "vlc-recent-row",
@@ -133,6 +152,7 @@ pub fn FoldersView() -> Element {
                         }
                     }
                 }
+            }
             }
         }
     }

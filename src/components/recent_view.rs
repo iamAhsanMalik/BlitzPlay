@@ -60,6 +60,12 @@ pub fn RecentView() -> Element {
                 }
             }
 
+            if recent_items.is_empty() {
+                div { class: "vlc-empty-banner",
+                    Clock { size: "16px" }
+                    span { "No recently played media yet. Files and streams you play will appear here." }
+                }
+            } else {
             div { class: "vlc-recent-list",
                 for (idx, item) in recent_items {
                     div { key: "rec-{item.id}", class: "vlc-recent-row",
@@ -99,6 +105,7 @@ pub fn RecentView() -> Element {
                         }
                     }
                 }
+            }
             }
         }
     }

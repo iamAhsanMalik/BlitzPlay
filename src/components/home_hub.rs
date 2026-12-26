@@ -18,7 +18,6 @@ pub fn HomeHub() -> Element {
     let mut state = use_player_state();
     let engine = try_use_context::<PlayerContext>();
     let items = state.library.read().clone();
-    let is_playing = (state.is_playing)();
     let notice = state.quick_open_notice.read().clone();
 
     let videos: Vec<(usize, _)> = items
@@ -137,7 +136,7 @@ pub fn HomeHub() -> Element {
 
             }
 
-            div { class: if is_playing { "vlc-hub-bottom-grid vlc-hub-bottom-single" } else { "vlc-hub-bottom-grid" },
+            div { class: "vlc-hub-bottom-grid vlc-hub-bottom-single",
                 div { class: "vlc-dropzone-card vlc-dropzone-enhanced", "data-testid": "quick-open-dropzone",
                     div { class: "vlc-dropzone-badge-icon",
                         Upload { size: "22px" }
@@ -215,26 +214,6 @@ pub fn HomeHub() -> Element {
                     }
                 }
 
-                if !is_playing {
-                    div { class: "vlc-easter-egg", "data-testid": "vlc-idle-cat",
-                        svg {
-                            width: "44",
-                            height: "36",
-                            view_box: "0 0 22 18",
-                            "aria-hidden": "true",
-                            rect { x: "3", y: "2", width: "3", height: "3", fill: "currentColor" }
-                            rect { x: "16", y: "2", width: "3", height: "3", fill: "currentColor" }
-                            rect { x: "3", y: "5", width: "16", height: "10", rx: "2", fill: "currentColor" }
-                            rect { x: "7", y: "8", width: "2", height: "2", fill: "#ff7a00" }
-                            rect { x: "13", y: "8", width: "2", height: "2", fill: "#ff7a00" }
-                            rect { x: "10", y: "11", width: "2", height: "1", fill: "#ff7a00" }
-                        }
-                        div { style: "display: flex; flex-direction: column; gap: 4px;",
-                            span { class: "vlc-media-title", "Ready when you are" }
-                            span { class: "vlc-media-sub", "Hit Play or press Ctrl+K to jump straight in" }
-                        }
-                    }
-                }
             }
         }
     }
