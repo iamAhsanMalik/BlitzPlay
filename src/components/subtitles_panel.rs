@@ -5,7 +5,7 @@ use dioxus_blitzplay::PlayerContext;
 use dioxus_components::badge::{Badge, BadgeVariant};
 use dioxus_components::slider::Slider;
 use dioxus_components::tabs::{TabContent, TabList, TabTrigger, Tabs};
-use dioxus_icons::lucide::{Check, Download, FolderOpen, RotateCcw, Search, X};
+use dioxus_icons::lucide::{Check, FolderOpen, RotateCcw, Search, X};
 #[cfg(not(all(feature = "native", not(feature = "desktop"))))]
 use std::path::PathBuf;
 
@@ -46,7 +46,6 @@ pub fn SubtitlesPanel() -> Element {
     let active_audio = state.audio_track.read().clone();
     let speed = (state.playback_speed)();
     let sleep = state.sleep_timer.read().clone();
-    let mut online_results = use_signal(|| false);
     let mut track_filter = use_signal(String::new);
 
     let is_rtl = SUBTITLE_TRACKS
@@ -349,34 +348,10 @@ pub fn SubtitlesPanel() -> Element {
                             }
                         }
 
-                        // Unified OpenSubtitles footer action button
                         div { class: "vlc-sub-section",
-                            button {
-                                class: "vlc-sub-online-btn",
-                                r#type: "button",
-                                onclick: move |_| online_results.toggle(),
-                                span { class: "vlc-sub-online-left",
-                                    Search { size: "13px" }
-                                    span { "Search OpenSubtitles" }
-                                }
-                                Badge { variant: BadgeVariant::Secondary, "2 matches" }
-                            }
-
-                            if online_results() {
-                                div { class: "vlc-sub-online-match",
-                                    span { class: "vlc-sub-online-file", "Sintel.2010.4K.HDR.en.srt · 99%" }
-                                    button {
-                                        class: "vlc-mini-btn",
-                                        r#type: "button",
-                                        onclick: move |_| {
-                                            state.subtitle_track.set("en".to_string());
-                                            if let Some(eng) = engine {
-                                                eng.select_subtitle_track(Some(1));
-                                            }
-                                        },
-                                        Download { size: "12px" }
-                                        span { "Apply" }
-                                    }
+                            div { class: "vlc-sub-online-match",
+                                span { class: "vlc-sub-online-file",
+                                    "Drop or open a local .srt, .vtt, or .ass file to load external subtitles."
                                 }
                             }
                         }

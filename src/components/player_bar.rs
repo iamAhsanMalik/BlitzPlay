@@ -475,7 +475,7 @@ pub fn PlayerBar() -> Element {
                                     {
                                         let bar_pct = (i as f64 / 12.0) * max_vol;
                                         let active = vol + 0.5 >= bar_pct;
-                                        let height_px = 6 + (i - 1) * 16 / 11;
+                                        let height_px = 4 + (i - 1) * 12 / 11;
                                         let zone_class = if !active {
                                             "vlc-vol-ramp-bar"
                                         } else if bar_pct > 150.0 {
