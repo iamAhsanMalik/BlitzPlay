@@ -1293,7 +1293,9 @@ pub fn resolve_desktop_direct_stream_with_bin(
             "2",
         ]);
         if include_js_runtimes {
-            cmd.args(dioxus_blitzplay::downloader::ytdlp_js_runtime_args(Some(bin)));
+            cmd.args(dioxus_blitzplay::downloader::ytdlp_js_runtime_args(Some(
+                bin,
+            )));
         }
         if youtube_fallback && is_youtube_url(uri) {
             cmd.args([
