@@ -277,6 +277,7 @@ pub fn PlayerBar() -> Element {
                     onclick: move |_| {
                         state.mini_player.toggle();
                         if (state.mini_player)() {
+                            state.stage_visible.set(true);
                             state.stage_mode.set(StageMode::MiniPlayer);
                         } else {
                             state.stage_mode.set(StageMode::Embedded);
@@ -291,12 +292,8 @@ pub fn PlayerBar() -> Element {
                     r#type: "button",
                     aria_label: "Fullscreen",
                     onclick: move |_| {
-                        let next = if (state.stage_mode)() == StageMode::Fullscreen {
-                            StageMode::Embedded
-                        } else {
-                            StageMode::Fullscreen
-                        };
-                        state.stage_mode.set(next);
+                        let entered = crate::state::toggle_fullscreen(state);
+                        state.show_osd("F", if entered { "Fullscreen" } else { "Windowed" });
                     },
                     Maximize2 { size: "14px" }
                 }

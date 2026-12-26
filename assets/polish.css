@@ -1070,3 +1070,57 @@
   background: var(--vlc-surface);
   flex-shrink: 0;
 }
+
+/* ==========================================================================
+   Full-Viewport Cinema Player View & Unified Fullscreen (Zero Duplicate OSD)
+   ========================================================================== */
+.vlc-player-theater-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  background: #000;
+  overflow: hidden;
+}
+
+.vlc-player-theater-body .vlc-video-stage,
+.vlc-video-stage.vlc-video-stage-fullscreen {
+  position: relative;
+  inset: auto;
+  z-index: 1;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+  background: #000;
+}
+
+.vlc-video-stage .vlc-osd-overlay {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+  height: 100%;
+  width: 100%;
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.vlc-video-stage .vlc-osd-top {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(8, 8, 12, 0.82) 0%, rgba(8, 8, 12, 0.48) 100%);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.vlc-video-stage .vlc-stage-caption {
+  margin-top: auto;
+  margin-bottom: 14px;
+  align-self: center;
+}
