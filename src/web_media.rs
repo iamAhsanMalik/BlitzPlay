@@ -88,7 +88,6 @@ mod imp {
         volume_pct: f64,
         muted: bool,
         speed: f64,
-        position_secs: f64,
     ) {
         let Some(el) = media_element(element_id) else {
             return;
@@ -104,15 +103,24 @@ mod imp {
         if (el.playback_rate() - clamped_speed).abs() > 0.01 {
             el.set_playback_rate(clamped_speed);
         }
-        let cur = el.current_time();
-        if cur.is_finite() && (cur - position_secs).abs() > 1.25 {
-            el.set_current_time(position_secs.max(0.0));
-        }
         if is_playing && el.paused() {
             let _ = el.play();
         } else if !is_playing && !el.paused() {
             let _ = el.pause();
         }
+    }
+
+    pub fn seek_media_element(element_id: &str, position_secs: f64) {
+        let Some(el) = media_element(element_id) else {
+            return;
+        };
+        let dur = el.duration();
+        let target = if dur.is_finite() && dur > 0.0 {
+            position_secs.clamp(0.0, dur)
+        } else {
+            position_secs.max(0.0)
+        };
+        el.set_current_time(target);
     }
 
     pub fn set_browser_fullscreen(enter: bool) {
@@ -132,6 +140,9 @@ mod imp {
 
     pub fn read_media_telemetry(element_id: &str) -> Option<(f64, f64, bool)> {
         let el = media_element(element_id)?;
+        if el.seeking() {
+            return None;
+        }
         let cur = el.current_time();
         let dur = el.duration();
         let ended = el.ended();
@@ -161,6 +172,9 @@ mod imp {
         };
         anchor.set_href(url);
         anchor.set_download(filename);
+        if !url.starts_with("blob:") {
+            anchor.set_target("_blank");
+        }
         let _ = anchor.set_attribute("rel", "noopener noreferrer");
         if let Some(body) = doc.body() {
             let _ = body.append_child(&anchor);
@@ -444,9 +458,12 @@ pub fn sync_media_element(
     _volume_pct: f64,
     _muted: bool,
     _speed: f64,
-    _position_secs: f64,
 ) {
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub fn seek_media_element(_element_id: &str, _position_secs: f64) {}
 
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(dead_code)]
@@ -463,3 +480,14 @@ pub fn trigger_browser_download(_url: &str, _filename: &str) -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(dead_code)]
 pub fn set_browser_fullscreen(_enter: bool) {}
+
+#[allow(dead_code)]
+pub fn is_extractor_stream_url(uri: &str) -> bool {
+    let lower = uri.to_ascii_lowercase();
+    lower.contains("youtube.com")
+        || lower.contains("youtu.be")
+        || lower.contains("twitch.tv")
+        || lower.contains("vimeo.com")
+        || lower.contains(".m3u8")
+        || lower.contains(".mpd")
+}

@@ -333,7 +333,22 @@
 .vlc-cone-vol-wrap {
   display: inline-flex;
   align-items: center;
+  height: 32px;
   gap: 6px;
+  flex-shrink: 0;
+}
+
+.vlc-vol-mute-btn,
+.vlc-player-bar .vlc-vol-mute-btn {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  margin: 0;
   flex-shrink: 0;
 }
 
@@ -345,12 +360,12 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 2px 0;
+  padding: 0;
 }
 
 .vlc-vol-ramp {
   width: 100%;
-  height: 24px;
+  height: 16px;
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
@@ -411,6 +426,11 @@
 
 .vlc-vol-readout {
   min-width: 36px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  line-height: 1;
   text-align: right;
   font-size: 11px;
   font-weight: 600;
