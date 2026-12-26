@@ -637,6 +637,104 @@ pub struct DownloadJob {
     pub added_at: String,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct SubtitleCue {
+    pub start_secs: f64,
+    pub end_secs: f64,
+    pub text: String,
+}
+
+#[allow(dead_code)]
+fn parse_subtitle_timestamp(raw: &str) -> Option<f64> {
+    let cleaned = raw.trim().replace(',', ".");
+    let parts: Vec<&str> = cleaned.split(':').collect();
+    match parts.as_slice() {
+        [h, m, s] => {
+            let hh: f64 = h.trim().parse().ok()?;
+            let mm: f64 = m.trim().parse().ok()?;
+            let ss: f64 = s.trim().parse().ok()?;
+            Some(hh * 3600.0 + mm * 60.0 + ss)
+        }
+        [m, s] => {
+            let mm: f64 = m.trim().parse().ok()?;
+            let ss: f64 = s.trim().parse().ok()?;
+            Some(mm * 60.0 + ss)
+        }
+        _ => None,
+    }
+}
+
+#[allow(dead_code)]
+fn strip_simple_tags(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut in_tag = false;
+    for ch in input.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out.trim().to_string()
+}
+
+/// Parses standard `.srt` and `.vtt` subtitle text into timed cues.
+#[allow(dead_code)]
+pub fn parse_srt_vtt(content: &str) -> Vec<SubtitleCue> {
+    let normalized = content.replace("\r\n", "\n").replace('\r', "\n");
+    let mut cues = Vec::new();
+    for block in normalized.split("\n\n") {
+        let lines: Vec<&str> = block
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        if lines.is_empty() {
+            continue;
+        }
+        let Some(ts_idx) = lines.iter().position(|l| l.contains("-->")) else {
+            continue;
+        };
+        let ts_line = lines[ts_idx];
+        let Some((left, right_raw)) = ts_line.split_once("-->") else {
+            continue;
+        };
+        let right = right_raw.split_whitespace().next().unwrap_or(right_raw);
+        let (Some(start_secs), Some(end_secs)) = (
+            parse_subtitle_timestamp(left),
+            parse_subtitle_timestamp(right),
+        ) else {
+            continue;
+        };
+        let text = lines[ts_idx + 1..]
+            .iter()
+            .map(|l| strip_simple_tags(l))
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        if !text.is_empty() && end_secs > start_secs {
+            cues.push(SubtitleCue {
+                start_secs,
+                end_secs,
+                text,
+            });
+        }
+    }
+    cues
+}
+
+pub fn active_subtitle_cue(
+    cues: &[SubtitleCue],
+    position_secs: f64,
+    delay_ms: i32,
+) -> Option<&str> {
+    let adjusted = position_secs - (f64::from(delay_ms) / 1000.0);
+    cues.iter()
+        .find(|c| adjusted >= c.start_secs && adjusted <= c.end_secs)
+        .map(|c| c.text.as_str())
+}
+
 #[derive(Clone, Copy)]
 pub struct PlayerState {
     pub theme_mode: Signal<ThemeMode>,
@@ -657,6 +755,8 @@ pub struct PlayerState {
     pub eq_open: Signal<bool>,
     pub subtitles_open: Signal<bool>,
     pub subtitle_track: Signal<String>,
+    pub loaded_subtitle_name: Signal<Option<String>>,
+    pub subtitle_cues: Signal<Vec<SubtitleCue>>,
     pub subtitle_delay_ms: Signal<i32>,
     pub subtitle_font_px: Signal<u32>,
     pub audio_track: Signal<String>,
@@ -724,10 +824,12 @@ impl PlayerState {
             bookmarks: Signal::new(Vec::new()),
             eq_open: Signal::new(false),
             subtitles_open: Signal::new(false),
-            subtitle_track: Signal::new("en".to_string()),
+            subtitle_track: Signal::new("off".to_string()),
+            loaded_subtitle_name: Signal::new(None),
+            subtitle_cues: Signal::new(Vec::new()),
             subtitle_delay_ms: Signal::new(0),
             subtitle_font_px: Signal::new(18),
-            audio_track: Signal::new("en-51".to_string()),
+            audio_track: Signal::new("default".to_string()),
             sleep_timer: Signal::new("Off".to_string()),
             mini_player: Signal::new(false),
             stage_mode: Signal::new(StageMode::Embedded),
@@ -1717,6 +1819,17 @@ mod playback_source_tests {
         let shuf = compute_next_index(1, 5, true, true);
         assert_ne!(shuf, 1);
         assert!(shuf < 5);
+    }
+
+    #[test]
+    fn parses_real_srt_and_vtt_cues() {
+        let srt = "1\n00:00:01,500 --> 00:00:04,000\n<i>Hello</i> world\n\n2\n00:00:05,000 --> 00:00:07,500\nSecond line";
+        let cues = parse_srt_vtt(srt);
+        assert_eq!(cues.len(), 2);
+        assert_eq!(cues[0].text, "Hello world");
+        assert_eq!(active_subtitle_cue(&cues, 2.0, 0), Some("Hello world"));
+        assert_eq!(active_subtitle_cue(&cues, 4.5, 0), None);
+        assert_eq!(active_subtitle_cue(&cues, 5.5, 0), Some("Second line"));
     }
 
     #[test]

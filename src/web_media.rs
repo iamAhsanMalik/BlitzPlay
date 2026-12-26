@@ -1,5 +1,7 @@
-//! Browser-native HTML5 `<video>`/`<audio>` playback, direct system downloads,
-//! and IndexedDB offline media storage for `wasm32` builds (zero `document::eval`).
+//! Browser-native HTML5 `<video>`/`<audio>` playback, Web Audio API DSP
+//! (10-band EQ, preamp, 200% volume boost, room spatializer, audio delay),
+//! direct system downloads, and IndexedDB offline media storage for `wasm32`
+//! builds (zero `document::eval`).
 
 #[cfg(target_arch = "wasm32")]
 use crate::state::{MediaKind, PlayerState};
@@ -10,12 +12,71 @@ pub const WEB_VIDEO_ELEMENT_ID: &str = "blitzplay-web-video";
 #[allow(dead_code)]
 pub const WEB_AUDIO_ELEMENT_ID: &str = "blitzplay-web-audio";
 
-/// Returns `true` when `uri` can be played directly by an HTML5 `<video>` or `<audio>` tag.
+/// Returns `true` when `uri` can be played directly by an HTML5 `<video>` or `<audio>` tag
+/// (local `blob:` URLs or direct HTTP(S) media files — NOT YouTube/Vimeo/Twitch web pages).
 pub fn is_web_playable_uri(uri: &str) -> bool {
     let trimmed = uri.trim();
+    if is_extractor_stream_url(trimmed) {
+        return false;
+    }
     trimmed.starts_with("blob:")
         || trimmed.starts_with("http://")
         || trimmed.starts_with("https://")
+}
+
+/// Converts YouTube (`watch?v=`, `youtu.be/`, `shorts/`, `live/`, `embed/`) or Vimeo URLs
+/// into a browser-playable privacy-enhanced embed URL so pasting YouTube links plays cleanly
+/// on Web/WASM instead of throwing HTML5 `<video>` `NotSupportedError`.
+pub fn web_embed_url(uri: &str) -> Option<String> {
+    let trimmed = uri.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("youtube.com") || lower.contains("youtu.be") {
+        let id = if let Some(pos) = trimmed.find("v=") {
+            trimmed[pos + 2..]
+                .split(['&', '#', '?'])
+                .next()
+                .unwrap_or("")
+        } else if let Some(pos) = lower.find("youtu.be/") {
+            trimmed[pos + 9..]
+                .split(['?', '&', '#', '/'])
+                .next()
+                .unwrap_or("")
+        } else if let Some(pos) = lower.find("/shorts/") {
+            trimmed[pos + 8..]
+                .split(['?', '&', '#', '/'])
+                .next()
+                .unwrap_or("")
+        } else if let Some(pos) = lower.find("/live/") {
+            trimmed[pos + 6..]
+                .split(['?', '&', '#', '/'])
+                .next()
+                .unwrap_or("")
+        } else if let Some(pos) = lower.find("/embed/") {
+            trimmed[pos + 7..]
+                .split(['?', '&', '#', '/'])
+                .next()
+                .unwrap_or("")
+        } else {
+            ""
+        };
+        let clean: String = id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        if clean.len() >= 6 {
+            return Some(format!(
+                "https://www.youtube-nocookie.com/embed/{clean}?autoplay=1&rel=0"
+            ));
+        }
+    }
+    if let Some(pos) = lower.find("vimeo.com/") {
+        let rest = &trimmed[pos + 10..];
+        let seg = rest
+            .split(['?', '&', '#', '/'])
+            .find(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()))?;
+        return Some(format!("https://player.vimeo.com/video/{seg}?autoplay=1"));
+    }
+    None
 }
 
 /// Maps a file name / extension to a browser-friendly MIME type for Blob URLs.
@@ -56,14 +117,246 @@ mod imp {
     use dioxus::html::FileData;
     use dioxus::prelude::*;
     use js_sys::{Array, Object, Reflect, Uint8Array};
+    use std::cell::RefCell;
+    use std::collections::HashMap;
     use wasm_bindgen::closure::Closure;
     use wasm_bindgen::JsCast;
     use wasm_bindgen::JsValue;
     use wasm_bindgen_futures::JsFuture;
     use web_sys::{
-        Blob, BlobPropertyBag, HtmlAnchorElement, HtmlMediaElement, IdbDatabase, IdbOpenDbRequest,
-        IdbTransactionMode, Response, Url,
+        AudioContext, BiquadFilterNode, BiquadFilterType, Blob, BlobPropertyBag, DelayNode,
+        GainNode, HtmlAnchorElement, HtmlMediaElement, IdbDatabase, IdbOpenDbRequest,
+        IdbTransactionMode, MediaElementAudioSourceNode, Response, StereoPannerNode, Url,
     };
+
+    const ISO_EQ_FREQS_HZ: [f32; 10] = [
+        31.25, 62.5, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
+    ];
+
+    struct WebAudioChain {
+        element: HtmlMediaElement,
+        ctx: AudioContext,
+        _source: MediaElementAudioSourceNode,
+        preamp_gain: GainNode,
+        bands: Vec<BiquadFilterNode>,
+        audio_delay: DelayNode,
+        dry_gain: GainNode,
+        wet_delay: DelayNode,
+        wet_feedback: GainNode,
+        wet_filter: BiquadFilterNode,
+        wet_panner: StereoPannerNode,
+        wet_gain: GainNode,
+        eq_enabled: bool,
+        eq_preamp_db: f64,
+        volume_pct: f64,
+    }
+
+    impl WebAudioChain {
+        fn attach(el: HtmlMediaElement) -> Option<Self> {
+            let ctx = AudioContext::new().ok()?;
+            let source = ctx.create_media_element_source(&el).ok()?;
+            let preamp_gain = ctx.create_gain().ok()?;
+            preamp_gain.gain().set_value(1.0);
+
+            let mut bands = Vec::with_capacity(10);
+            for (idx, freq) in ISO_EQ_FREQS_HZ.iter().enumerate() {
+                let filter = ctx.create_biquad_filter().ok()?;
+                let ftype = match idx {
+                    0 => BiquadFilterType::Lowshelf,
+                    9 => BiquadFilterType::Highshelf,
+                    _ => BiquadFilterType::Peaking,
+                };
+                filter.set_type(ftype);
+                filter.frequency().set_value(*freq);
+                filter.q().set_value(1.4);
+                filter.gain().set_value(0.0);
+                bands.push(filter);
+            }
+
+            let audio_delay = ctx.create_delay_with_max_delay_time(2.5).ok()?;
+            audio_delay.delay_time().set_value(0.0);
+
+            let dry_gain = ctx.create_gain().ok()?;
+            dry_gain.gain().set_value(1.0);
+
+            let wet_delay = ctx.create_delay_with_max_delay_time(0.5).ok()?;
+            wet_delay.delay_time().set_value(0.035);
+
+            let wet_feedback = ctx.create_gain().ok()?;
+            wet_feedback.gain().set_value(0.25);
+
+            let wet_filter = ctx.create_biquad_filter().ok()?;
+            wet_filter.set_type(BiquadFilterType::Lowpass);
+            wet_filter.frequency().set_value(4200.0);
+
+            let wet_panner = ctx.create_stereo_panner().ok()?;
+            wet_panner.pan().set_value(0.0);
+
+            let wet_gain = ctx.create_gain().ok()?;
+            wet_gain.gain().set_value(0.0);
+
+            // Wire: source -> preamp -> bands[0..9] -> audio_delay
+            source.connect_with_audio_node(&preamp_gain).ok()?;
+            let mut prev: &web_sys::AudioNode = preamp_gain.as_ref();
+            for b in &bands {
+                prev.connect_with_audio_node(b).ok()?;
+                prev = b.as_ref();
+            }
+            prev.connect_with_audio_node(&audio_delay).ok()?;
+
+            // Dry path: audio_delay -> dry_gain -> destination
+            let dest = ctx.destination();
+            audio_delay.connect_with_audio_node(&dry_gain).ok()?;
+            dry_gain.connect_with_audio_node(&dest).ok()?;
+
+            // Wet spatializer path: audio_delay -> wet_delay -> wet_filter -> wet_panner -> wet_gain -> destination
+            audio_delay.connect_with_audio_node(&wet_delay).ok()?;
+            wet_delay.connect_with_audio_node(&wet_filter).ok()?;
+            wet_filter.connect_with_audio_node(&wet_panner).ok()?;
+            wet_panner.connect_with_audio_node(&wet_gain).ok()?;
+            wet_gain.connect_with_audio_node(&dest).ok()?;
+            // Feedback loop for room decay
+            wet_filter.connect_with_audio_node(&wet_feedback).ok()?;
+            wet_feedback.connect_with_audio_node(&wet_delay).ok()?;
+
+            let _ = ctx.resume();
+
+            Some(Self {
+                element: el,
+                ctx,
+                _source: source,
+                preamp_gain,
+                bands,
+                audio_delay,
+                dry_gain,
+                wet_delay,
+                wet_feedback,
+                wet_filter,
+                wet_panner,
+                wet_gain,
+                eq_enabled: false,
+                eq_preamp_db: 0.0,
+                volume_pct: 100.0,
+            })
+        }
+
+        fn update_gain(&self) {
+            let boost = (self.volume_pct / 100.0).clamp(1.0, 2.0);
+            let preamp_lin = if self.eq_enabled {
+                10.0_f64.powf(self.eq_preamp_db.clamp(-12.0, 12.0) / 20.0)
+            } else {
+                1.0
+            };
+            self.preamp_gain
+                .gain()
+                .set_value((preamp_lin * boost).clamp(0.0, 6.0) as f32);
+        }
+
+        fn resume(&self) {
+            let _ = self.ctx.resume();
+        }
+    }
+
+    thread_local! {
+        static WEB_AUDIO_CHAINS: RefCell<HashMap<String, WebAudioChain>> =
+            RefCell::new(HashMap::new());
+    }
+
+    fn with_audio_chain<F>(element_id: &str, create_if_missing: bool, f: F)
+    where
+        F: FnOnce(&mut WebAudioChain),
+    {
+        let Some(el) = media_element(element_id) else {
+            return;
+        };
+        WEB_AUDIO_CHAINS.with(|map| {
+            let mut chains = map.borrow_mut();
+            let same_el = chains.get(element_id).is_some_and(|c| c.element == el);
+            if !same_el {
+                chains.remove(element_id);
+                if !create_if_missing {
+                    return;
+                }
+                if let Some(chain) = WebAudioChain::attach(el) {
+                    chains.insert(element_id.to_string(), chain);
+                } else {
+                    return;
+                }
+            }
+            if let Some(chain) = chains.get_mut(element_id) {
+                chain.resume();
+                f(chain);
+            }
+        });
+    }
+
+    pub fn apply_web_audio_eq(
+        element_id: &str,
+        enabled: bool,
+        preamp_db: f64,
+        bands_db: &[f64; 10],
+        volume_pct: f64,
+    ) {
+        let needs_dsp = enabled
+            || volume_pct > 100.5
+            || preamp_db.abs() > 0.05
+            || bands_db.iter().any(|g| g.abs() > 0.05);
+        with_audio_chain(element_id, needs_dsp, |chain| {
+            chain.eq_enabled = enabled;
+            chain.eq_preamp_db = preamp_db;
+            chain.volume_pct = volume_pct;
+            chain.update_gain();
+            for (filter, gain_db) in chain.bands.iter().zip(bands_db.iter()) {
+                let g = if enabled {
+                    gain_db.clamp(-12.0, 12.0) as f32
+                } else {
+                    0.0
+                };
+                filter.gain().set_value(g);
+            }
+        });
+    }
+
+    pub fn apply_web_spatializer(element_id: &str, enabled: bool, size: f64, width: f64, wet: f64) {
+        with_audio_chain(element_id, enabled, |chain| {
+            if !enabled {
+                chain.dry_gain.gain().set_value(1.0);
+                chain.wet_gain.gain().set_value(0.0);
+                chain.wet_feedback.gain().set_value(0.0);
+                chain.wet_panner.pan().set_value(0.0);
+            } else {
+                let s = size.clamp(0.0, 1.0);
+                let w = (width / 10.0).clamp(0.0, 1.0);
+                let wet_c = wet.clamp(0.0, 1.0);
+                // Room delay 12ms..85ms scaled by room size
+                chain
+                    .wet_delay
+                    .delay_time()
+                    .set_value((0.012 + s * 0.073) as f32);
+                // Tail decay feedback 0.12..0.55 scaled by room size
+                chain
+                    .wet_feedback
+                    .gain()
+                    .set_value((0.12 + s * 0.43) as f32);
+                // Warmer damping for larger rooms, brighter for wider stereo
+                chain
+                    .wet_filter
+                    .frequency()
+                    .set_value((2400.0 + w * 3800.0) as f32);
+                // Subtle stereo offset for spatial width perception
+                chain.wet_panner.pan().set_value(((w - 0.5) * 0.55) as f32);
+                chain.dry_gain.gain().set_value((1.0 - wet_c * 0.35) as f32);
+                chain.wet_gain.gain().set_value((wet_c * 0.85) as f32);
+            }
+        });
+    }
+
+    pub fn apply_web_audio_delay(element_id: &str, delay_ms: i32) {
+        let secs = (f64::from(delay_ms.max(0)) / 1000.0).clamp(0.0, 2.0);
+        with_audio_chain(element_id, secs > 0.001, |chain| {
+            chain.audio_delay.delay_time().set_value(secs as f32);
+        });
+    }
 
     fn media_element(id: &str) -> Option<HtmlMediaElement> {
         let doc = web_sys::window()?.document()?;
@@ -99,6 +392,11 @@ mod imp {
         if el.muted() != muted {
             el.set_muted(muted);
         }
+        // Apply 101%–200% boost via Web Audio GainNode when requested (or already attached)
+        with_audio_chain(element_id, volume_pct > 100.5, |chain| {
+            chain.volume_pct = volume_pct;
+            chain.update_gain();
+        });
         let clamped_speed = speed.clamp(0.25, 4.0);
         if (el.playback_rate() - clamped_speed).abs() > 0.01 {
             el.set_playback_rate(clamped_speed);
@@ -359,8 +657,15 @@ mod imp {
                 let name = f.name();
                 let lower = name.to_ascii_lowercase();
                 if lower.ends_with(".srt") || lower.ends_with(".vtt") || lower.ends_with(".ass") {
-                    state.subtitle_track.set(name.clone());
-                    state.show_osd("Subtitles", format!("Loaded {name}"));
+                    if let Ok(bytes) = f.read_bytes().await {
+                        let text = String::from_utf8_lossy(&bytes);
+                        let cues = crate::state::parse_srt_vtt(&text);
+                        let count = cues.len();
+                        state.subtitle_cues.set(cues);
+                        state.loaded_subtitle_name.set(Some(name.clone()));
+                        state.subtitle_track.set(name.clone());
+                        state.show_osd("Subtitles", format!("Loaded {name} ({count} cues)"));
+                    }
                     continue;
                 }
                 let Ok(bytes) = f.read_bytes().await else {
@@ -445,6 +750,27 @@ mod imp {
             }
         });
     }
+
+    pub fn load_web_subtitle_files(files: Vec<FileData>, mut state: PlayerState) {
+        if files.is_empty() {
+            return;
+        }
+        spawn(async move {
+            for f in files {
+                let name = f.name();
+                if let Ok(bytes) = f.read_bytes().await {
+                    let text = String::from_utf8_lossy(&bytes);
+                    let cues = crate::state::parse_srt_vtt(&text);
+                    let count = cues.len();
+                    state.subtitle_cues.set(cues);
+                    state.loaded_subtitle_name.set(Some(name.clone()));
+                    state.subtitle_track.set(name.clone());
+                    state.show_osd("Subtitles", format!("Loaded {name} ({count} cues)"));
+                    break;
+                }
+            }
+        });
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -481,6 +807,32 @@ pub fn trigger_browser_download(_url: &str, _filename: &str) -> bool {
 #[allow(dead_code)]
 pub fn set_browser_fullscreen(_enter: bool) {}
 
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub fn apply_web_audio_eq(
+    _element_id: &str,
+    _enabled: bool,
+    _preamp_db: f64,
+    _bands_db: &[f64; 10],
+    _volume_pct: f64,
+) {
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub fn apply_web_spatializer(
+    _element_id: &str,
+    _enabled: bool,
+    _size: f64,
+    _width: f64,
+    _wet: f64,
+) {
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub fn apply_web_audio_delay(_element_id: &str, _delay_ms: i32) {}
+
 #[allow(dead_code)]
 pub fn is_extractor_stream_url(uri: &str) -> bool {
     let lower = uri.to_ascii_lowercase();
@@ -490,4 +842,25 @@ pub fn is_extractor_stream_url(uri: &str) -> bool {
         || lower.contains("vimeo.com")
         || lower.contains(".m3u8")
         || lower.contains(".mpd")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn youtube_urls_resolve_to_embed_and_skip_raw_video_tag() {
+        let yt = "https://www.youtube.com/watch?v=hFMYoItZ28A&t=10s";
+        assert!(!is_web_playable_uri(yt));
+        assert_eq!(
+            web_embed_url(yt).as_deref(),
+            Some("https://www.youtube-nocookie.com/embed/hFMYoItZ28A?autoplay=1&rel=0")
+        );
+        assert_eq!(
+            web_embed_url("https://youtu.be/dQw4w9WgXcQ").as_deref(),
+            Some("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0")
+        );
+        assert!(is_web_playable_uri("https://example.org/movie.mp4"));
+        assert!(is_web_playable_uri("blob:https://example.org/abc-123"));
+    }
 }
