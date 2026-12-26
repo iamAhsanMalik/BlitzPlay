@@ -721,16 +721,7 @@ impl PlayerState {
             queue_open: Signal::new(false),
             queue_shuffle: Signal::new(false),
             repeat_mode: Signal::new(RepeatMode::Off),
-            bookmarks: Signal::new(vec![
-                BookmarkItem {
-                    label: "Opening Panorama".to_string(),
-                    time_secs: 45,
-                },
-                BookmarkItem {
-                    label: "Key Action Beat".to_string(),
-                    time_secs: 340,
-                },
-            ]),
+            bookmarks: Signal::new(Vec::new()),
             eq_open: Signal::new(false),
             subtitles_open: Signal::new(false),
             subtitle_track: Signal::new("en".to_string()),
@@ -744,7 +735,7 @@ impl PlayerState {
             loop_a: Signal::new(None),
             loop_b: Signal::new(None),
             is_playing: Signal::new(false),
-            position_secs: Signal::new(142.0),
+            position_secs: Signal::new(0.0),
             volume_pct: Signal::new(100.0),
             playback_speed: Signal::new(1.0),
             eq_enabled: Signal::new(true),
@@ -754,56 +745,14 @@ impl PlayerState {
             spatializer: Signal::new(SpatializerState::default()),
             eq_bands: Signal::new(default_eq_bands()),
             active_index: Signal::new(0),
-            library: Signal::new(sample_library()),
+            library: Signal::new(Vec::new()),
             settings: Signal::new(SettingsState::default()),
-            show_presets: Signal::new(vec![ShowPreset {
-                folder: "Blender Open Movies".to_string(),
-                subtitle_delay_ms: -150,
-                audio_delay_ms: 0,
-                subtitle_font_px: 20,
-                subtitle_track: "en".to_string(),
-                audio_track: "en-51".to_string(),
-                playback_speed: 1.0,
-            }]),
+            show_presets: Signal::new(Vec::new()),
             customize_open: Signal::new(false),
             onboarding_open: Signal::new(false),
-            playlists: Signal::new(vec![
-                PlaylistEntry {
-                    id: "favorites".to_string(),
-                    name: "Favorites".to_string(),
-                    description: "Starred movies & hi-res audio sessions".to_string(),
-                    item_ids: vec![
-                        "sintel".to_string(),
-                        "midnight-synth".to_string(),
-                        "lofi-rain".to_string(),
-                    ],
-                },
-                PlaylistEntry {
-                    id: "4k-hdr".to_string(),
-                    name: "4K HDR Showcase".to_string(),
-                    description: "Reference open movies for color & surround checks".to_string(),
-                    item_ids: vec![
-                        "sintel".to_string(),
-                        "tears-of-steel".to_string(),
-                        "big-buck-bunny".to_string(),
-                    ],
-                },
-                PlaylistEntry {
-                    id: "late-night-flac".to_string(),
-                    name: "Late Night FLAC".to_string(),
-                    description: "Lossless 24-bit & 96kHz chill queue".to_string(),
-                    item_ids: vec![
-                        "midnight-synth".to_string(),
-                        "lofi-rain".to_string(),
-                        "acoustic-dawn".to_string(),
-                    ],
-                },
-            ]),
-            pinned_folders: Signal::new(vec![
-                "~/Videos/Open Movies".to_string(),
-                "~/Music/FLAC Sessions".to_string(),
-            ]),
-            active_folder: Signal::new("~/Videos/Open Movies".to_string()),
+            playlists: Signal::new(Vec::new()),
+            pinned_folders: Signal::new(Vec::new()),
+            active_folder: Signal::new(String::new()),
             stage_visible: Signal::new(false),
             profiles: Signal::new(default_player_profiles()),
             active_profile_idx: Signal::new(0),
@@ -813,62 +762,7 @@ impl PlayerState {
             osd_message: Signal::new(None),
             resume_pill_dismissed: Signal::new(false),
             mobile_more_open: Signal::new(false),
-            downloads: Signal::new(vec![
-                DownloadJob {
-                    id: "dl-1".to_string(),
-                    title: "Sintel (4K HDR Remaster)".to_string(),
-                    url: "https://media.blender.org/sintel-4k-hdr.m3u8".to_string(),
-                    format: "Video + Audio".to_string(),
-                    quality: "2160p 4K".to_string(),
-                    container: "MKV".to_string(),
-                    size_label: "1.18 GB / 1.84 GB".to_string(),
-                    speed_label: "18.4 MB/s".to_string(),
-                    eta_label: "00:36".to_string(),
-                    progress_pct: 64.0,
-                    embed_subs: true,
-                    status: DownloadStatus::Downloading,
-                    segments: 8,
-                    resumable: true,
-                    category: "Video".to_string(),
-                    added_at: "14:18".to_string(),
-                },
-                DownloadJob {
-                    id: "dl-2".to_string(),
-                    title: "Kuala Lumpur Rain — Live Lo-Fi Stream".to_string(),
-                    url: "https://youtu.be/kuala-lumpur-rain-flac".to_string(),
-                    format: "Audio Only".to_string(),
-                    quality: "FLAC 24-bit".to_string(),
-                    container: "FLAC".to_string(),
-                    size_label: "84.2 MB / 84.2 MB".to_string(),
-                    speed_label: "Done".to_string(),
-                    eta_label: "00:00".to_string(),
-                    progress_pct: 100.0,
-                    embed_subs: false,
-                    status: DownloadStatus::Completed,
-                    segments: 4,
-                    resumable: true,
-                    category: "Audio".to_string(),
-                    added_at: "13:52".to_string(),
-                },
-                DownloadJob {
-                    id: "dl-3".to_string(),
-                    title: "Cosmos Laundromat (Director's Cut)".to_string(),
-                    url: "https://vimeo.com/blender/cosmos-laundromat".to_string(),
-                    format: "Video + Audio".to_string(),
-                    quality: "1080p60".to_string(),
-                    container: "MP4".to_string(),
-                    size_label: "0 MB / 920 MB".to_string(),
-                    speed_label: "Queued".to_string(),
-                    eta_label: "--:--".to_string(),
-                    progress_pct: 0.0,
-                    embed_subs: true,
-                    status: DownloadStatus::Queued,
-                    segments: 8,
-                    resumable: true,
-                    category: "Video".to_string(),
-                    added_at: "14:21".to_string(),
-                },
-            ]),
+            downloads: Signal::new(Vec::new()),
             dl_speed_limit_mbps: Signal::new(None),
             drag_active: Signal::new(false),
             context_menu_pos: Signal::new((160.0, 120.0)),
@@ -1003,6 +897,9 @@ impl PlayerState {
 
     pub fn current_item(&self) -> MediaItem {
         let items = self.library.read();
+        if items.is_empty() {
+            return MediaItem::empty_placeholder();
+        }
         let idx = (*self.active_index.read()).min(items.len().saturating_sub(1));
         items[idx].clone()
     }
@@ -1555,6 +1452,25 @@ fn default_eq_bands() -> Vec<EqBand> {
     ]
 }
 
+impl MediaItem {
+    pub fn empty_placeholder() -> Self {
+        Self {
+            id: String::new(),
+            title: "No media loaded".to_string(),
+            subtitle: "Open a local file or stream to start playing".to_string(),
+            artist_or_studio: "BlitzPlay".to_string(),
+            kind: MediaKind::Video,
+            duration_secs: 0,
+            resolution: "Ready".to_string(),
+            codec: "MP4 · MKV · FLAC · MP3".to_string(),
+            source_uri: None,
+            resume_pct: 0.0,
+            watched: false,
+        }
+    }
+}
+
+#[cfg(test)]
 fn sample_library() -> Vec<MediaItem> {
     vec![
         MediaItem {
