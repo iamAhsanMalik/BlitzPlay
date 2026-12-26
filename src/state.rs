@@ -978,6 +978,7 @@ pub struct PlayerState {
     pub last_nonzero_vol: Signal<f64>,
     pub audio_delay_ms: Signal<i32>,
     pub sleep_timer_remaining_secs: Signal<Option<u32>>,
+    pub update_state: Signal<crate::updater::UpdateCheckState>,
 }
 
 impl PlayerState {
@@ -1050,6 +1051,7 @@ impl PlayerState {
             last_nonzero_vol: Signal::new(100.0),
             audio_delay_ms: Signal::new(0),
             sleep_timer_remaining_secs: Signal::new(None),
+            update_state: Signal::new(crate::updater::UpdateCheckState::Idle),
         };
         #[cfg(all(not(target_arch = "wasm32"), not(test)))]
         {
@@ -1924,6 +1926,113 @@ pub fn open_and_play_paths(
         }
     }
     res.added_media
+}
+
+/// Checks GitHub Releases for a newer BlitzPlay player build and updates `state.update_state`.
+pub fn trigger_update_check(mut state: PlayerState, notify_when_up_to_date: bool) {
+    if matches!(
+        (state.update_state)(),
+        crate::updater::UpdateCheckState::Checking
+            | crate::updater::UpdateCheckState::Downloading(_)
+    ) {
+        return;
+    }
+    state
+        .update_state
+        .set(crate::updater::UpdateCheckState::Checking);
+    spawn(async move {
+        #[cfg(not(target_arch = "wasm32"))]
+        let res = run_blocking_task(crate::updater::check_for_update_blocking).await;
+        #[cfg(target_arch = "wasm32")]
+        let res = crate::updater::check_for_update_web().await;
+
+        match res {
+            Ok(Some(info)) => {
+                let label = info.version_label.clone();
+                state
+                    .update_state
+                    .set(crate::updater::UpdateCheckState::Available(info));
+                state.show_osd("Update Player", format!("New version ready: {label}"));
+            }
+            Ok(None) => {
+                state
+                    .update_state
+                    .set(crate::updater::UpdateCheckState::UpToDate);
+                if notify_when_up_to_date {
+                    state.show_osd(
+                        "Update Player",
+                        format!(
+                            "BlitzPlay v{} is up to date",
+                            crate::updater::CURRENT_VERSION
+                        ),
+                    );
+                }
+            }
+            Err(err) => {
+                let short: String = err.chars().take(64).collect();
+                state
+                    .update_state
+                    .set(crate::updater::UpdateCheckState::Error(short.clone()));
+                if notify_when_up_to_date {
+                    state.show_osd("Update Check", short);
+                }
+            }
+        }
+    });
+}
+
+/// Downloads and launches the latest BlitzPlay installer for the current OS.
+pub fn trigger_update_download(mut state: PlayerState, info: crate::updater::UpdateInfo) {
+    let label = if info.asset_name.is_empty() {
+        info.version_label.clone()
+    } else {
+        info.asset_name.clone()
+    };
+    state
+        .update_state
+        .set(crate::updater::UpdateCheckState::Downloading(label.clone()));
+    state.show_osd("Update Player", format!("Downloading {label}..."));
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        spawn(async move {
+            let res = run_blocking_task(move || {
+                crate::updater::download_and_launch_update_blocking(&info)
+            })
+            .await;
+            match res {
+                Ok(dest) => {
+                    state
+                        .update_state
+                        .set(crate::updater::UpdateCheckState::ReadyToInstall(dest));
+                    state.show_osd("Update Player", "Installer downloaded & launched");
+                }
+                Err(err) => {
+                    let short: String = err.chars().take(64).collect();
+                    state
+                        .update_state
+                        .set(crate::updater::UpdateCheckState::Error(short.clone()));
+                    state.show_osd("Update Failed", short);
+                }
+            }
+        });
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        let filename = if info.asset_name.is_empty() {
+            "BlitzPlay-Release".to_string()
+        } else {
+            info.asset_name.clone()
+        };
+        let _ = crate::web_media::trigger_browser_download(&info.download_url, &filename);
+        state
+            .update_state
+            .set(crate::updater::UpdateCheckState::ReadyToInstall(
+                info.download_url,
+            ));
+        state.show_osd("Update Player", format!("Opened download for {label}"));
+    }
 }
 
 pub fn use_player_state() -> PlayerState {
