@@ -46,6 +46,13 @@ fn register_bundled_bin_dir_on_path() {
     }
 }
 
+#[cfg(all(target_os = "android", feature = "native"))]
+#[no_mangle]
+pub fn android_main(android_app: dioxus_native::AndroidApp) {
+    dioxus_native::set_android_app(android_app);
+    dioxus_native::launch(App);
+}
+
 fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     register_bundled_bin_dir_on_path();

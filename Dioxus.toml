@@ -1,5 +1,6 @@
 [application]
 name = "blitzplay"
+android_main_activity = "MainActivity.kt"
 
 [web.app]
 title = "BlitzPlay — Native Media Player"
