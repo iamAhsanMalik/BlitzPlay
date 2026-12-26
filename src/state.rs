@@ -761,7 +761,7 @@ pub fn default_player_profiles() -> Vec<PlayerProfile> {
     vec![
         PlayerProfile {
             name: "Default".to_string(),
-            left: vec![Prev, Play, Next],
+            left: vec![Prev, Back10, Play, Fwd10, Next],
             right: vec![Subtitles, Effects, Queue, MiniPlayer, Fullscreen],
         },
         PlayerProfile {
@@ -996,6 +996,7 @@ pub struct PlayerState {
     pub sleep_timer_remaining_secs: Signal<Option<u32>>,
     pub update_state: Signal<crate::updater::UpdateCheckState>,
     pub stream_loading_status: Signal<Option<String>>,
+    pub stream_quality: Signal<String>,
 }
 
 impl PlayerState {
@@ -1070,6 +1071,7 @@ impl PlayerState {
             sleep_timer_remaining_secs: Signal::new(None),
             update_state: Signal::new(crate::updater::UpdateCheckState::Idle),
             stream_loading_status: Signal::new(None),
+            stream_quality: Signal::new("Auto".to_string()),
         };
         #[cfg(all(not(target_arch = "wasm32"), not(test)))]
         {
@@ -1677,14 +1679,19 @@ pub fn play_item_at(
             let aud_delay = (state.audio_delay_ms)();
             let aspect = (state.aspect_mode)();
             let item_id = item.id.clone();
-            state
-                .stream_loading_status
-                .set(Some("Resolving stream with yt-dlp...".to_string()));
-            state.show_osd("Stream", "Resolving direct stream...");
+            let quality_pref = (state.stream_quality)();
+            state.stream_loading_status.set(Some(format!(
+                "Resolving stream ({quality_pref}) with yt-dlp..."
+            )));
+            state.show_osd("Stream", format!("Resolving {quality_pref} stream..."));
             spawn(async move {
                 let ytdlp_bin = crate::web_media::ensure_ytdlp_for_playback().await;
                 let resolved = run_blocking_task(move || {
-                    crate::web_media::resolve_desktop_direct_stream_with_bin(&raw_uri, ytdlp_bin)
+                    crate::web_media::resolve_desktop_direct_stream_with_bin(
+                        &raw_uri,
+                        ytdlp_bin,
+                        &quality_pref,
+                    )
                 })
                 .await;
                 if state.current_item().id != item_id {
@@ -1900,6 +1907,122 @@ pub fn toggle_play_current(
         }
     } else {
         state.toggle_play();
+    }
+}
+
+/// Pure seek target computation from a pointer click/drag coordinate on the seek bar.
+/// Clamps safely away from EOF so scrubbing never accidentally triggers end-of-file.
+pub fn compute_seek_target(click_x: f64, bar_width: f64, duration_secs: f64) -> f64 {
+    if !click_x.is_finite()
+        || !bar_width.is_finite()
+        || bar_width <= 1.0
+        || !duration_secs.is_finite()
+        || duration_secs <= 0.0
+    {
+        return 0.0;
+    }
+    let ratio = (click_x / bar_width).clamp(0.0, 1.0);
+    let max_safe = if duration_secs > 0.5 {
+        (duration_secs - 0.25).max(0.0)
+    } else {
+        duration_secs
+    };
+    (ratio * duration_secs).clamp(0.0, max_safe)
+}
+
+/// Pure relative seek target computation (`pos + delta_secs`) with safe EOF clamping.
+pub fn compute_relative_seek_target(current_pos: f64, delta_secs: f64, duration_secs: f64) -> f64 {
+    let base = if current_pos.is_finite() {
+        current_pos.max(0.0)
+    } else {
+        0.0
+    };
+    let delta = if delta_secs.is_finite() {
+        delta_secs
+    } else {
+        0.0
+    };
+    let next = (base + delta).max(0.0);
+    if duration_secs.is_finite() && duration_secs > 0.5 {
+        next.min((duration_secs - 0.25).max(0.0))
+    } else {
+        next
+    }
+}
+
+/// Returns the best known duration (seconds) across the live playback engine and library item.
+pub fn effective_duration_secs(
+    state: PlayerState,
+    engine: Option<dioxus_blitzplay::PlayerContext>,
+) -> f64 {
+    let eng_dur = engine
+        .map(|e| (e.state)().duration_secs)
+        .filter(|d| d.is_finite() && *d > 0.5)
+        .unwrap_or(0.0);
+    let item_dur = f64::from(state.current_item().duration_secs);
+    eng_dur.max(item_dur)
+}
+
+/// Seeks relatively by `delta_secs` (e.g. `-5.0`, `+5.0`, `-10.0`, `+10.0`, `-30.0`, `+30.0`)
+/// using the live engine duration and displays a PotPlayer-style timestamp OSD.
+pub fn seek_relative_with_engine(
+    mut state: PlayerState,
+    engine: Option<dioxus_blitzplay::PlayerContext>,
+    delta_secs: f64,
+) {
+    let cur_pos = (state.position_secs)();
+    let dur = effective_duration_secs(state, engine);
+    let target = compute_relative_seek_target(cur_pos, delta_secs, dur);
+    state.seek(target);
+    if let Some(eng) = engine {
+        eng.seek(target);
+    }
+    let sign = if delta_secs >= 0.0 { "+" } else { "" };
+    let step_label = if delta_secs.fract().abs() < 0.01 {
+        format!("{sign}{}s", delta_secs.round() as i64)
+    } else {
+        format!("{sign}{delta_secs:.2}s")
+    };
+    let pos_str = format_time(target.round() as u32);
+    let msg = if dur > 0.5 {
+        format!("{pos_str} / {}", format_time(dur.round() as u32))
+    } else {
+        pos_str
+    };
+    state.show_osd(&step_label, msg);
+}
+
+/// Switches YouTube / network stream quality (PotPlayer-style) while preserving the current timestamp.
+pub fn switch_stream_quality(
+    mut state: PlayerState,
+    engine: Option<dioxus_blitzplay::PlayerContext>,
+    quality: &str,
+) {
+    let q = quality.trim().to_string();
+    if q.is_empty() {
+        return;
+    }
+    state.stream_quality.set(q.clone());
+    let cur = state.current_item();
+    let is_network = cur.is_network_stream();
+    if !is_network {
+        state.show_osd("Quality", format!("Default stream quality set to {q}"));
+        return;
+    }
+    let idx = (state.active_index)();
+    let cur_pos = (state.position_secs)();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        state.show_osd(
+            "Quality",
+            format!("Switching to {q} at {}...", format_time(cur_pos as u32)),
+        );
+        play_item_at(state, engine, idx, Some(cur_pos));
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (idx, cur_pos, engine);
+        state.show_osd("Quality", format!("Stream quality: {q}"));
     }
 }
 
@@ -2580,5 +2703,30 @@ mod smart_playlist_tests {
 
         let audio = smart.iter().find(|p| p.id == "smart-audio").unwrap();
         assert_eq!(audio.item_ids.len(), 5);
+    }
+
+    #[test]
+    fn default_profile_includes_back10_and_fwd10_seek_buttons() {
+        let profiles = default_player_profiles();
+        let def = &profiles[0];
+        assert_eq!(def.name, "Default");
+        assert!(def.left.contains(&PlayerControlId::Back10));
+        assert!(def.left.contains(&PlayerControlId::Fwd10));
+    }
+
+    #[test]
+    fn seek_target_math_never_jumps_to_end_on_wide_bar_or_relative_step() {
+        // Clicking at 50% of a 1000px maximized seek bar on a 2000s video lands at 1000s, not EOF.
+        let t = compute_seek_target(500.0, 1000.0, 2000.0);
+        assert!((t - 1000.0).abs() < 0.01);
+        // Clicking at the far right edge clamps 0.25s before EOF so it never triggers premature EndFile.
+        let edge = compute_seek_target(1000.0, 1000.0, 2000.0);
+        assert!((edge - 1999.75).abs() < 0.01);
+        // Relative +5s / +10s / -10s steps work accurately and clamp cleanly.
+        assert!((compute_relative_seek_target(100.0, 5.0, 2000.0) - 105.0).abs() < 0.01);
+        assert!((compute_relative_seek_target(100.0, -10.0, 2000.0) - 90.0).abs() < 0.01);
+        assert_eq!(compute_relative_seek_target(4.0, -10.0, 2000.0), 0.0);
+        // Unknown duration (0.0) still allows forward stepping instead of clamping to 1.0s.
+        assert!((compute_relative_seek_target(25.0, 10.0, 0.0) - 35.0).abs() < 0.01);
     }
 }
