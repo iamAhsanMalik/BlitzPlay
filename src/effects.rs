@@ -107,13 +107,17 @@ impl VideoEffectsState {
         let identity = (self.brightness - 1.0).abs() < 0.005
             && (self.contrast - 1.0).abs() < 0.005
             && self.hue_deg.abs() < 0.5
-            && (self.saturation - 1.0).abs() < 0.005;
+            && (self.saturation - 1.0).abs() < 0.005
+            && (self.gamma - 1.0).abs() < 0.005;
         if identity {
             return "none".to_string();
         }
+        // Approximate gamma curve in CSS filter by combining brightness & gentle contrast lift
+        let eff_brightness = (self.brightness * self.gamma.powf(0.55)).clamp(0.1, 3.0);
+        let eff_contrast = (self.contrast * (1.0 + (1.0 - self.gamma) * 0.18)).clamp(0.1, 3.0);
         format!(
             "brightness({:.2}) contrast({:.2}) hue-rotate({:.0}deg) saturate({:.2})",
-            self.brightness, self.contrast, self.hue_deg, self.saturation
+            eff_brightness, eff_contrast, self.hue_deg, self.saturation
         )
     }
 

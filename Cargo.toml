@@ -40,6 +40,16 @@ web-sys = { version = "0.3", features = [
     "IdbTransaction",
     "IdbTransactionMode",
     "IdbRequest",
+    "AudioContext",
+    "AudioDestinationNode",
+    "AudioNode",
+    "AudioParam",
+    "BiquadFilterNode",
+    "BiquadFilterType",
+    "DelayNode",
+    "GainNode",
+    "MediaElementAudioSourceNode",
+    "StereoPannerNode",
 ] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

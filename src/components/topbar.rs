@@ -3,7 +3,6 @@ use crate::state::use_player_state;
 use crate::theme::ThemeMode;
 use dioxus::prelude::*;
 use dioxus_blitzplay::PlayerContext;
-use dioxus_components::kbd::{Kbd, KbdGroup};
 use dioxus_icons::lucide::{
     Activity, FolderOpen, Languages, Minus, Monitor, Moon, PanelLeft, Search, Square, Sun, X,
 };
@@ -110,10 +109,7 @@ pub fn TopBar() -> Element {
                     onclick: move |_| state.command_open.toggle(),
                     Search { size: "13px" }
                     span { class: "vlc-search-placeholder", "Search library, streams, commands..." }
-                    KbdGroup {
-                        Kbd { "Ctrl" }
-                        Kbd { "K" }
-                    }
+                    kbd { class: "vlc-search-kbd", "Ctrl K" }
                 }
             }
 
