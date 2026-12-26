@@ -1,4 +1,4 @@
-use crate::state::{use_player_state, MediaKind, NavSection, PlaybackEngine};
+use crate::state::{play_item_at, toggle_play_current, use_player_state, MediaKind, NavSection};
 use dioxus::prelude::*;
 use dioxus_blitzplay::PlayerContext;
 use dioxus_components::command::{
@@ -61,13 +61,7 @@ pub fn CommandPalette() -> Element {
                                             key: "cmd-{item.id}",
                                             value: format!("{} {}", item.title, item.codec),
                                             on_select: move |_| {
-                                                state.active_index.set(idx);
-                                                state.position_secs.set(0.0);
-                                                state.is_playing.set(true);
-                                                state.stage_visible.set(true);
-                                                if let Some(eng) = engine {
-                                                    eng.play();
-                                                }
+                                                play_item_at(state, engine, idx, None);
                                                 state.command_open.set(false);
                                             },
                                             div { class: "vlc-cmd-row",
@@ -90,10 +84,7 @@ pub fn CommandPalette() -> Element {
                             CommandItem {
                                 value: "toggle play pause".to_string(),
                                 on_select: move |_| {
-                                    state.toggle_play();
-                                    if let Some(eng) = engine {
-                                        eng.toggle_play();
-                                    }
+                                    toggle_play_current(state, engine);
                                     state.command_open.set(false);
                                 },
                                 div { class: "vlc-cmd-row",
@@ -106,6 +97,9 @@ pub fn CommandPalette() -> Element {
                                 value: "open equalizer audio effects".to_string(),
                                 on_select: move |_| {
                                     state.eq_open.toggle();
+                                    state.subtitles_open.set(false);
+                                    state.cone_menu_open.set(false);
+                                    state.context_menu_open.set(false);
                                     state.command_open.set(false);
                                 },
                                 div { class: "vlc-cmd-row",
@@ -118,6 +112,8 @@ pub fn CommandPalette() -> Element {
                                 value: "customize player profiles bar".to_string(),
                                 on_select: move |_| {
                                     state.customize_open.set(true);
+                                    state.cone_menu_open.set(false);
+                                    state.context_menu_open.set(false);
                                     state.command_open.set(false);
                                 },
                                 div { class: "vlc-cmd-row",

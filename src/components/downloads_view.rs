@@ -1,4 +1,6 @@
-use crate::state::{use_player_state, DownloadJob, DownloadStatus};
+use crate::state::{
+    expand_tilde_path, open_and_play_paths, use_player_state, DownloadJob, DownloadStatus,
+};
 use dioxus::prelude::*;
 use dioxus_blitzplay::downloader::{
     DownloadQuality, DownloadRequest, DownloadStatus as EngineDownloadStatus,
@@ -8,7 +10,6 @@ use dioxus_icons::lucide::{
     Activity, Captions, Check, Download, Film, Folder, Gauge, Layers, LayoutGrid, Link, List,
     Music, Pause, Play, Plus, RotateCcw, Trash2, X,
 };
-use std::path::PathBuf;
 
 fn map_quality_preset(mode: &str, quality: &str) -> DownloadQuality {
     if mode == "Audio Only" {
@@ -116,32 +117,45 @@ pub fn DownloadsView() -> Element {
         .unwrap_or_default();
     let speed_limit = (state.dl_speed_limit_mbps)();
 
-    let engine_active = engine_tasks
+    let engine_downloading = engine_tasks
         .iter()
         .filter(|t| {
             matches!(
                 t.status,
-                EngineDownloadStatus::Queued
-                    | EngineDownloadStatus::FetchingMetadata
+                EngineDownloadStatus::FetchingMetadata
                     | EngineDownloadStatus::Downloading
                     | EngineDownloadStatus::PostProcessing
             )
         })
         .count();
+    let engine_queued = engine_tasks
+        .iter()
+        .filter(|t| t.status == EngineDownloadStatus::Queued)
+        .count();
     let engine_completed = engine_tasks
         .iter()
         .filter(|t| t.status == EngineDownloadStatus::Completed)
+        .count();
+    let engine_failed = engine_tasks
+        .iter()
+        .filter(|t| {
+            matches!(
+                t.status,
+                EngineDownloadStatus::Failed | EngineDownloadStatus::Cancelled
+            )
+        })
         .count();
 
     let downloading_count = jobs
         .iter()
         .filter(|j| j.status == DownloadStatus::Downloading)
         .count()
-        + engine_active;
+        + engine_downloading;
     let queued_count = jobs
         .iter()
         .filter(|j| j.status == DownloadStatus::Queued)
-        .count();
+        .count()
+        + engine_queued;
     let paused_count = jobs
         .iter()
         .filter(|j| j.status == DownloadStatus::Paused)
@@ -154,7 +168,8 @@ pub fn DownloadsView() -> Element {
     let failed_count = jobs
         .iter()
         .filter(|j| j.status == DownloadStatus::Failed)
-        .count();
+        .count()
+        + engine_failed;
     let active_count = downloading_count + queued_count;
     let total_count = jobs.len() + engine_tasks.len();
 
@@ -176,10 +191,40 @@ pub fn DownloadsView() -> Element {
     let current = state.current_item();
     let save_dir = state.settings.read().record_dir.clone();
 
-    let filtered_jobs: Vec<(usize, DownloadJob)> = jobs
+    let filtered_engine_tasks: Vec<_> = engine_tasks
+        .iter()
+        .filter(|task| {
+            let status_ok = match (filter_tab)() {
+                "active" => matches!(
+                    task.status,
+                    EngineDownloadStatus::Queued
+                        | EngineDownloadStatus::FetchingMetadata
+                        | EngineDownloadStatus::Downloading
+                        | EngineDownloadStatus::PostProcessing
+                ),
+                "paused" => false,
+                "completed" => task.status == EngineDownloadStatus::Completed,
+                "failed" => matches!(
+                    task.status,
+                    EngineDownloadStatus::Failed | EngineDownloadStatus::Cancelled
+                ),
+                _ => true,
+            };
+            let task_cat = if task.quality == DownloadQuality::AudioOpus {
+                "Audio"
+            } else {
+                "Video"
+            };
+            let cat_ok = (category_tab)() == "All" || task_cat == (category_tab)();
+            status_ok && cat_ok
+        })
+        .cloned()
+        .collect();
+    let has_engine_tasks = !filtered_engine_tasks.is_empty();
+
+    let filtered_jobs: Vec<DownloadJob> = jobs
         .into_iter()
-        .enumerate()
-        .filter(|(_, job)| {
+        .filter(|job| {
             let status_ok = match (filter_tab)() {
                 "active" => matches!(
                     job.status,
@@ -197,14 +242,21 @@ pub fn DownloadsView() -> Element {
 
     let mut enqueue_url = move || {
         let raw = (url_input)().trim().to_string();
+        if !cfg!(target_arch = "wasm32") && raw.is_empty() {
+            state.show_osd("yt-dlp", "Paste a valid http:// or https:// URL first");
+            return;
+        }
         let url = if raw.is_empty() {
             "https://youtube.com/watch?v=dQw4w9WgXcQ".to_string()
         } else {
             raw
         };
+        if matches!((filter_tab)(), "paused" | "completed" | "failed") {
+            filter_tab.set("all");
+        }
 
         if let Some(eng) = engine.filter(|_| !cfg!(target_arch = "wasm32")) {
-            let out_dir = PathBuf::from(state.settings.read().record_dir.clone());
+            let out_dir = expand_tilde_path(&state.settings.read().record_dir);
             eng.start_download(DownloadRequest {
                 url: url.clone(),
                 output_dir: out_dir,
@@ -364,6 +416,8 @@ pub fn DownloadsView() -> Element {
                             "data-testid": "dl-url-input",
                             placeholder: "Paste YouTube, Vimeo, .m3u8, or direct media URL...",
                             value: "{url_input}",
+                            onfocus: move |_| state.input_focused.set(true),
+                            onblur: move |_| state.input_focused.set(false),
                             oninput: move |evt| url_input.set(evt.value()),
                             onkeydown: move |evt| {
                                 if evt.code() == Code::Enter {
@@ -576,10 +630,11 @@ pub fn DownloadsView() -> Element {
                 }
 
                 // Live blitzplay-dl engine tasks (Native/Desktop)
-                for task in engine_tasks {
+                for task in filtered_engine_tasks {
                     {
                         let task_id_cancel = task.id.clone();
                         let task_id_remove = task.id.clone();
+                        let out_path_play = task.output_path.clone();
                         let pct = task.progress.percent.clamp(0.0, 100.0);
                         let dl_size = format_bytes(task.progress.downloaded_bytes);
                         let speed = task
@@ -636,6 +691,19 @@ pub fn DownloadsView() -> Element {
                                     span { "ETA {eta}" }
                                 }
                                 div { class: "vlc-dl-card-actions",
+                                    if is_done {
+                                        if let Some(play_path) = out_path_play {
+                                            button {
+                                                class: "vlc-btn-secondary",
+                                                r#type: "button",
+                                                onclick: move |_| {
+                                                    open_and_play_paths(state, engine, vec![play_path.clone()]);
+                                                },
+                                                Play { size: "12px" }
+                                                span { "Play" }
+                                            }
+                                        }
+                                    }
                                     if is_active {
                                         button {
                                             class: "vlc-chip-btn",
@@ -668,20 +736,24 @@ pub fn DownloadsView() -> Element {
                 }
 
                 // Queue items (interactive web showcase + local queued items)
-                if filtered_jobs.is_empty() {
+                if filtered_jobs.is_empty() && !has_engine_tasks {
                     div { class: "vlc-idm-empty",
                         Download { size: "22px" }
                         span { "No transfers match this filter. Paste a URL above to start downloading." }
                     }
                 }
 
-                for (idx, job) in filtered_jobs {
+                for job in filtered_jobs {
                     {
                         let is_done = job.status == DownloadStatus::Completed;
                         let is_paused = job.status == DownloadStatus::Paused;
                         let is_failed = job.status == DownloadStatus::Failed;
                         let is_downloading = job.status == DownloadStatus::Downloading;
                         let title_for_play = job.title.clone();
+                        let id_retry = job.id.clone();
+                        let id_toggle = job.id.clone();
+                        let id_done = job.id.clone();
+                        let id_remove = job.id.clone();
                         rsx! {
                             div {
                                 key: "{job.id}",
@@ -751,7 +823,7 @@ pub fn DownloadsView() -> Element {
                                             class: "vlc-chip-btn vlc-chip-btn-active",
                                             r#type: "button",
                                             onclick: move |_| {
-                                                if let Some(j) = state.downloads.write().get_mut(idx) {
+                                                if let Some(j) = state.downloads.write().iter_mut().find(|x| x.id == id_retry) {
                                                     j.status = DownloadStatus::Downloading;
                                                     j.speed_label = "14.8 MB/s".to_string();
                                                     j.eta_label = "00:48".to_string();
@@ -767,7 +839,7 @@ pub fn DownloadsView() -> Element {
                                             aria_label: "Pause or Resume download",
                                             onclick: move |_| {
                                                 let mut list = state.downloads.write();
-                                                if let Some(j) = list.get_mut(idx) {
+                                                if let Some(j) = list.iter_mut().find(|x| x.id == id_toggle) {
                                                     if j.status == DownloadStatus::Downloading {
                                                         j.status = DownloadStatus::Paused;
                                                         j.speed_label = "Paused".to_string();
@@ -792,7 +864,7 @@ pub fn DownloadsView() -> Element {
                                             aria_label: "Mark download completed",
                                             onclick: move |_| {
                                                 let mut list = state.downloads.write();
-                                                if let Some(j) = list.get_mut(idx) {
+                                                if let Some(j) = list.iter_mut().find(|x| x.id == id_done) {
                                                     j.status = DownloadStatus::Completed;
                                                     j.progress_pct = 100.0;
                                                     j.speed_label = "Done".to_string();
@@ -807,7 +879,7 @@ pub fn DownloadsView() -> Element {
                                         r#type: "button",
                                         aria_label: "Remove download",
                                         onclick: move |_| {
-                                            state.downloads.write().remove(idx);
+                                            state.downloads.write().retain(|x| x.id != id_remove);
                                         },
                                         Trash2 { size: "13px" }
                                     }

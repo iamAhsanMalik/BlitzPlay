@@ -15,15 +15,14 @@ use crate::components::{
     topbar::{TopBar, WindowResizeHandles},
     video_stage::VideoStage,
 };
-use crate::state::{format_time, NavSection, PlaybackEngine, PlayerState, StageMode};
 #[cfg(target_arch = "wasm32")]
-use crate::state::{DownloadStatus, RepeatMode};
+use crate::state::DownloadStatus;
+use crate::state::{format_time, NavSection, PlaybackEngine, PlayerState, RepeatMode, StageMode};
 use dioxus::html::HasFileData;
 use dioxus::prelude::*;
-use dioxus_blitzplay::core::MediaSource;
+use dioxus_blitzplay::core::PlaybackStatus;
 use dioxus_blitzplay::{use_player, Player};
 use dioxus_icons::lucide::{Upload, X};
-use std::path::PathBuf;
 
 mod components;
 mod effects;
@@ -77,19 +76,144 @@ fn AppShell() -> Element {
     let mut state = use_context_provider(PlayerState::new);
     let engine = use_player();
 
-    // Sync real engine telemetry on native mpv builds into UI state
+    // Track previous engine status to edge-trigger PlaybackStatus::Ended auto-advance cleanly
+    let mut prev_status = use_signal(|| PlaybackStatus::Idle);
+
+    // Sync real engine telemetry (position, duration, resume_pct, status) on native mpv builds into UI state
     use_effect(move || {
         let eng_state = (engine.state)();
-        if eng_state.position_secs > 0.0 {
-            state.position_secs.set(eng_state.position_secs);
+        if eng_state.source.is_some() {
+            if eng_state.position_secs.is_finite() && eng_state.position_secs >= 0.0 {
+                state.position_secs.set(eng_state.position_secs);
+            }
+            if eng_state.duration_secs.is_finite() && eng_state.duration_secs > 0.5 {
+                let dur_u32 = eng_state.duration_secs.round() as u32;
+                let idx = (state.active_index)();
+                let pct =
+                    (eng_state.position_secs / eng_state.duration_secs * 100.0).clamp(0.0, 100.0);
+                let remember = state.settings.read().remember_playback_pos;
+                let needs_update = state.library.read().get(idx).is_some_and(|m| {
+                    m.duration_secs != dur_u32
+                        || (remember && (m.resume_pct - pct).abs() >= 1.0)
+                        || (pct >= 95.0 && !m.watched)
+                });
+                if needs_update {
+                    if let Some(item) = state.library.write().get_mut(idx) {
+                        item.duration_secs = dur_u32;
+                        if remember {
+                            item.resume_pct = pct;
+                        }
+                        if pct >= 95.0 {
+                            item.watched = true;
+                        }
+                    }
+                }
+            }
+            let was_ended = prev_status() == PlaybackStatus::Ended;
+            match eng_state.status {
+                PlaybackStatus::Playing => {
+                    if !(state.is_playing)() {
+                        state.is_playing.set(true);
+                    }
+                }
+                PlaybackStatus::Paused | PlaybackStatus::Idle | PlaybackStatus::Error => {
+                    if (state.is_playing)() {
+                        state.is_playing.set(false);
+                    }
+                }
+                PlaybackStatus::Ended => {
+                    if !was_ended {
+                        let idx = (state.active_index)();
+                        if let Some(item) = state.library.write().get_mut(idx) {
+                            item.watched = true;
+                            item.resume_pct = 100.0;
+                        }
+                        if (state.sleep_timer)() == "End of media" {
+                            state.is_playing.set(false);
+                            state.sleep_timer.set("Off".to_string());
+                            state.sleep_timer_remaining_secs.set(None);
+                            engine.pause();
+                            state.show_osd("Sleep", "Playback paused at end of media");
+                        } else {
+                            match (state.repeat_mode)() {
+                                RepeatMode::One => {
+                                    state.position_secs.set(0.0);
+                                    state.is_playing.set(true);
+                                    engine.seek(0.0);
+                                    engine.play();
+                                }
+                                RepeatMode::All => {
+                                    crate::state::play_next_item(state, Some(engine));
+                                }
+                                RepeatMode::Off => {
+                                    let autoplay = state.settings.read().autoplay_next;
+                                    let total = state.library.read().len();
+                                    let shuffle = (state.queue_shuffle)();
+                                    if autoplay && total > 1 && (shuffle || idx + 1 < total) {
+                                        crate::state::play_next_item(state, Some(engine));
+                                    } else {
+                                        state.is_playing.set(false);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                PlaybackStatus::Loading | PlaybackStatus::Buffering => {}
+            }
+            if prev_status() != eng_state.status {
+                prev_status.set(eng_state.status);
+            }
+        }
+    });
+
+    // Native 1-second sleep timer ticker (single persistent background ticker thread)
+    #[cfg(not(target_arch = "wasm32"))]
+    use_future(move || async move {
+        let mut ticker = NativeSecondTicker::start();
+        loop {
+            ticker.next_tick().await;
+            if let Some(rem) = (state.sleep_timer_remaining_secs)() {
+                if rem <= 1 {
+                    state.sleep_timer_remaining_secs.set(None);
+                    state.sleep_timer.set("Off".to_string());
+                    state.is_playing.set(false);
+                    engine.pause();
+                    state.show_osd("Sleep", "Sleep timer expired — playback paused");
+                } else {
+                    state.sleep_timer_remaining_secs.set(Some(rem - 1));
+                }
+            }
+        }
+    });
+
+    // Surface any libmpv / engine error directly in the OSD so playback issues are never silent
+    use_effect(move || {
+        if let Some(err) = (engine.last_error)() {
+            state.show_osd("Engine Error", err);
         }
     });
 
     // Smooth playback timer (honoring playback_speed, A-B loop, RepeatMode) + active download progress tick on Web/WASM
     #[cfg(target_arch = "wasm32")]
     use_future(move || async move {
+        let mut half_tick = false;
         loop {
             gloo_timers::future::TimeoutFuture::new(500).await;
+            half_tick = !half_tick;
+            if !half_tick {
+                if let Some(rem) = (state.sleep_timer_remaining_secs)() {
+                    if rem <= 1 {
+                        state.sleep_timer_remaining_secs.set(None);
+                        state.sleep_timer.set("Off".to_string());
+                        state.is_playing.set(false);
+                        engine.pause();
+                        state.show_osd("Sleep", "Sleep timer expired — playback paused");
+                    } else {
+                        state.sleep_timer_remaining_secs.set(Some(rem - 1));
+                    }
+                }
+            }
             if (state.is_playing)() {
                 let dur = f64::from(state.current_item().duration_secs.max(1));
                 let speed = (state.playback_speed)();
@@ -99,20 +223,55 @@ fn AppShell() -> Element {
                         next = a;
                     }
                 } else if next >= dur {
-                    match (state.repeat_mode)() {
-                        RepeatMode::One => next = 0.0,
-                        RepeatMode::All => {
-                            let len = state.library.read().len().max(1);
-                            state.active_index.set(((state.active_index)() + 1) % len);
-                            next = 0.0;
-                        }
-                        RepeatMode::Off => {
-                            next = dur;
-                            state.is_playing.set(false);
+                    let idx = (state.active_index)();
+                    if let Some(item) = state.library.write().get_mut(idx) {
+                        item.watched = true;
+                        item.resume_pct = 100.0;
+                    }
+                    if (state.sleep_timer)() == "End of media" {
+                        next = dur;
+                        state.is_playing.set(false);
+                        state.sleep_timer.set("Off".to_string());
+                        state.sleep_timer_remaining_secs.set(None);
+                        state.show_osd("Sleep", "Playback paused at end of media");
+                    } else {
+                        match (state.repeat_mode)() {
+                            RepeatMode::One => next = 0.0,
+                            RepeatMode::All => {
+                                crate::state::play_next_item(state, Some(engine));
+                                next = 0.0;
+                            }
+                            RepeatMode::Off => {
+                                let autoplay = state.settings.read().autoplay_next;
+                                let total = state.library.read().len();
+                                let shuffle = (state.queue_shuffle)();
+                                if autoplay && total > 1 && (shuffle || idx + 1 < total) {
+                                    crate::state::play_next_item(state, Some(engine));
+                                    next = 0.0;
+                                } else {
+                                    next = dur;
+                                    state.is_playing.set(false);
+                                }
+                            }
                         }
                     }
                 }
                 state.position_secs.set(next);
+                let pct = (next / dur * 100.0).clamp(0.0, 100.0);
+                let idx = (state.active_index)();
+                if state.settings.read().remember_playback_pos {
+                    let should_write = state.library.read().get(idx).is_some_and(|m| {
+                        (m.resume_pct - pct).abs() >= 1.0 || (pct >= 95.0 && !m.watched)
+                    });
+                    if should_write {
+                        if let Some(item) = state.library.write().get_mut(idx) {
+                            item.resume_pct = pct;
+                            if pct >= 95.0 {
+                                item.watched = true;
+                            }
+                        }
+                    }
+                }
             }
             // Gently advance active Web showcase downloads so the IDM tracker feels alive
             let has_active_dl = state
@@ -149,6 +308,7 @@ fn AppShell() -> Element {
     } else {
         "false"
     };
+    let ui_scale = state.settings.read().interface_scale.clone();
     let hide_ui = (state.hide_ui)();
     let osd = (state.osd_message)();
     let current = state.current_item();
@@ -169,6 +329,7 @@ fn AppShell() -> Element {
             "data-theme": theme_attr,
             "data-accent": accent_attr,
             "data-high-contrast": high_contrast,
+            "data-ui-scale": "{ui_scale}",
             "data-engine-backend": engine.backend_name(),
             dir: dir_attr,
             tabindex: 0,
@@ -184,18 +345,9 @@ fn AppShell() -> Element {
             ondrop: move |evt| {
                 evt.prevent_default();
                 state.drag_active.set(false);
-                let files: Vec<String> = evt.files().into_iter().map(|f| f.name()).collect();
-                if let Some(first_media) = files.iter().find(|f| {
-                    let lower = f.to_ascii_lowercase();
-                    !(lower.ends_with(".srt")
-                        || lower.ends_with(".vtt")
-                        || lower.ends_with(".ass")
-                        || lower.ends_with(".ssa"))
-                }) {
-                    engine.load(MediaSource::LocalFile(PathBuf::from(first_media)));
-                    engine.play();
-                }
-                state.ingest_local_files(files);
+                let paths: Vec<std::path::PathBuf> =
+                    evt.files().into_iter().map(|f| f.path()).collect();
+                crate::state::open_and_play_paths(state, Some(engine), paths);
             },
             oncontextmenu: move |evt| {
                 evt.prevent_default();
@@ -269,12 +421,11 @@ fn AppShell() -> Element {
                     state.hide_ui.set(false);
                     state.mobile_more_open.set(false);
                     state.osd_message.set(None);
-                } else if !ctrl_or_meta && !(state.command_open)() {
+                } else if !ctrl_or_meta && !mods.alt() && !(state.command_open)() && !(state.input_focused)() {
                     match key {
                         Key::Character(ref c) if c == " " => {
                             evt.prevent_default();
-                            state.toggle_play();
-                            engine.toggle_play();
+                            crate::state::toggle_play_current(state, Some(engine));
                             state.show_osd("Space", if (state.is_playing)() { "Play" } else { "Pause" });
                         }
                         Key::Character(ref c) if c.eq_ignore_ascii_case("f") => {
@@ -287,14 +438,11 @@ fn AppShell() -> Element {
                             state.show_osd("F", if next == StageMode::Fullscreen { "Fullscreen" } else { "Windowed" });
                         }
                         Key::Character(ref c) if c.eq_ignore_ascii_case("m") => {
-                            if (state.volume_pct)() > 0.0 {
-                                state.set_volume(0.0);
-                                engine.set_volume(0.0);
+                            let new_vol = crate::state::toggle_mute_with_engine(state, Some(engine));
+                            if new_vol <= 0.1 {
                                 state.show_osd("M", "Muted");
                             } else {
-                                state.set_volume(100.0);
-                                engine.set_volume(100.0);
-                                state.show_osd("M", "Volume 100%");
+                                state.show_osd("M", format!("Volume {new_vol:.0}%"));
                             }
                         }
                         Key::Character(ref c) if c.eq_ignore_ascii_case("v") => {
@@ -305,6 +453,13 @@ fn AppShell() -> Element {
                                 _ => "en",
                             };
                             state.subtitle_track.set(next.to_string());
+                            let eng_id = match next {
+                                "en" => Some(1),
+                                "ur" => Some(2),
+                                "ar" => Some(3),
+                                _ => None,
+                            };
+                            engine.select_subtitle_track(eng_id);
                             state.show_osd("V", format!("Subtitles: {next}"));
                         }
                         Key::Character(ref c) if c.eq_ignore_ascii_case("b") => {
@@ -314,6 +469,12 @@ fn AppShell() -> Element {
                                 _ => "en-51",
                             };
                             state.audio_track.set(next.to_string());
+                            let eng_id = match next {
+                                "en-51" => Some(1),
+                                "en-stereo" => Some(2),
+                                _ => Some(3),
+                            };
+                            engine.select_audio_track(eng_id);
                             state.show_osd("B", format!("Audio: {next}"));
                         }
                         Key::Character(ref c) if c.eq_ignore_ascii_case("g") => {
@@ -328,34 +489,61 @@ fn AppShell() -> Element {
                             engine.set_subtitle_delay_ms(next);
                             state.show_osd("H", format!("Sub Delay {next:+}ms"));
                         }
-                        Key::Character(ref c) if c.eq_ignore_ascii_case("s") => {
-                            state.is_playing.set(false);
-                            state.position_secs.set(0.0);
-                            engine.stop();
+                        Key::Character(ref c) if mods.shift() && c.eq_ignore_ascii_case("s") => {
+                            let fmt = state.settings.read().snapshot_format.clone();
+                            state.show_osd(
+                                "Shift+S",
+                                format!("Snapshot ({fmt}) at {}", format_time((state.position_secs)() as u32)),
+                            );
+                        }
+                        Key::Character(ref c) if !mods.shift() && c.eq_ignore_ascii_case("s") => {
+                            crate::state::stop_playback_with_engine(state, Some(engine));
                             state.show_osd("S", "Stopped");
                         }
                         Key::Character(ref c) if c.eq_ignore_ascii_case("e") => {
-                            let next_pos = (state.position_secs)() + 1.0;
+                            let dur = f64::from(state.current_item().duration_secs.max(1));
+                            let next_pos = ((state.position_secs)() + 1.0).min(dur);
                             state.seek(next_pos);
                             engine.seek(next_pos);
                             state.show_osd("E", "Next Frame");
                         }
                         Key::Character(ref c) if c.eq_ignore_ascii_case("n") => {
-                            let len = state.library.read().len().max(1);
-                            let next = ((state.active_index)() + 1) % len;
-                            state.active_index.set(next);
-                            state.position_secs.set(0.0);
-                            engine.play_next();
+                            crate::state::play_next_item(state, Some(engine));
                             state.show_osd("N", "Next Track");
                         }
                         Key::Character(ref c) if c.eq_ignore_ascii_case("p") => {
-                            let len = state.library.read().len().max(1);
-                            let cur = (state.active_index)();
-                            let prev = if cur == 0 { len - 1 } else { cur - 1 };
-                            state.active_index.set(prev);
-                            state.position_secs.set(0.0);
-                            engine.play_prev();
+                            crate::state::play_prev_item(state, Some(engine));
                             state.show_osd("P", "Previous Track");
+                        }
+                        Key::Named(NamedKey::ArrowRight) => {
+                            evt.prevent_default();
+                            let step = state.settings.read().seek_step_secs.max(1);
+                            let dur = f64::from(state.current_item().duration_secs.max(1));
+                            let target = ((state.position_secs)() + f64::from(step)).min(dur);
+                            state.seek(target);
+                            engine.seek(target);
+                            state.show_osd("→", format!("+{step}s"));
+                        }
+                        Key::Named(NamedKey::ArrowLeft) => {
+                            evt.prevent_default();
+                            let step = state.settings.read().seek_step_secs.max(1);
+                            let target = ((state.position_secs)() - f64::from(step)).max(0.0);
+                            state.seek(target);
+                            engine.seek(target);
+                            state.show_osd("←", format!("-{step}s"));
+                        }
+                        Key::Named(NamedKey::ArrowUp) => {
+                            evt.prevent_default();
+                            let max_v = f64::from(state.settings.read().max_volume_pct.max(100));
+                            let next = ((state.volume_pct)() + 5.0).min(max_v);
+                            crate::state::set_volume_with_engine(state, Some(engine), next);
+                            state.show_osd("↑", format!("Vol {next:.0}%"));
+                        }
+                        Key::Named(NamedKey::ArrowDown) => {
+                            evt.prevent_default();
+                            let next = ((state.volume_pct)() - 5.0).max(0.0);
+                            crate::state::set_volume_with_engine(state, Some(engine), next);
+                            state.show_osd("↓", format!("Vol {next:.0}%"));
                         }
                         _ => {}
                     }
@@ -460,19 +648,89 @@ fn AppShell() -> Element {
                 }
             }
 
-            ConeMenu {}
-            ContextMenu {}
-            OnboardingWizard {}
             CommandPalette {}
-            EqualizerPopover {}
-            SubtitlesPanel {}
-            PerfHud {}
-            CustomizePlayerModal {}
             if !hide_ui {
+                ConeMenu {}
+                ContextMenu {}
+                OnboardingWizard {}
+                EqualizerPopover {}
+                SubtitlesPanel {}
+                PerfHud {}
+                CustomizePlayerModal {}
                 PlayerBar {}
                 MobileNavAndSheets {}
             }
         }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct NativeSecondTicker {
+    shared: std::sync::Arc<std::sync::Mutex<TickerShared>>,
+    seen_tick: u64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct TickerShared {
+    tick: u64,
+    stopped: bool,
+    waker: Option<std::task::Waker>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl NativeSecondTicker {
+    fn start() -> Self {
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(TickerShared {
+            tick: 0,
+            stopped: false,
+            waker: None,
+        }));
+        let bg = std::sync::Arc::clone(&shared);
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let mut st = bg.lock().unwrap_or_else(|e| e.into_inner());
+            if st.stopped {
+                break;
+            }
+            st.tick = st.tick.wrapping_add(1);
+            if let Some(w) = st.waker.take() {
+                w.wake();
+            }
+        });
+        Self {
+            shared,
+            seen_tick: 0,
+        }
+    }
+
+    fn next_tick(&mut self) -> impl std::future::Future<Output = ()> + '_ {
+        struct NextTick<'a>(&'a mut NativeSecondTicker);
+        impl std::future::Future for NextTick<'_> {
+            type Output = ();
+            fn poll(
+                mut self: std::pin::Pin<&mut Self>,
+                cx: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<()> {
+                let this = &mut *self.0;
+                let mut st = this.shared.lock().unwrap_or_else(|e| e.into_inner());
+                if st.tick != this.seen_tick {
+                    this.seen_tick = st.tick;
+                    std::task::Poll::Ready(())
+                } else {
+                    st.waker = Some(cx.waker().clone());
+                    std::task::Poll::Pending
+                }
+            }
+        }
+        NextTick(self)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for NativeSecondTicker {
+    fn drop(&mut self) {
+        let mut st = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+        st.stopped = true;
     }
 }
 

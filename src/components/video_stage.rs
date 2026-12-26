@@ -1,21 +1,13 @@
 use crate::state::{
-    format_time, use_player_state, AspectMode, DownloadJob, DownloadStatus, PlaybackEngine,
+    format_time, normalize_ab_loop, set_volume_with_engine, to_engine_aspect, toggle_play_current,
+    use_player_state, AspectMode, DownloadJob, DownloadStatus, MediaKind, PlaybackEngine,
     StageMode,
 };
 use dioxus::prelude::*;
-use dioxus_blitzplay::core::{AbLoop, AspectMode as EngineAspectMode};
+use dioxus_blitzplay::core::AbLoop;
 use dioxus_blitzplay::{Player, PlayerContext};
 use dioxus_components::badge::{Badge, BadgeVariant};
 use dioxus_icons::lucide::{Download, Maximize2, Minimize2, Pause, Play, Repeat, X};
-
-fn to_engine_aspect(aspect: AspectMode) -> EngineAspectMode {
-    match aspect {
-        AspectMode::Ratio16x9 => EngineAspectMode::Ratio16x9,
-        AspectMode::Ratio21x9 => EngineAspectMode::Ratio21x9,
-        AspectMode::Ratio4x3 => EngineAspectMode::Ratio4x3,
-        AspectMode::Fill => EngineAspectMode::Fill,
-    }
-}
 
 #[component]
 pub fn VideoStage() -> Element {
@@ -46,6 +38,10 @@ pub fn VideoStage() -> Element {
     );
     let mut osd_visible = use_signal(|| true);
     let mut hover_secs = use_signal(|| None::<u32>);
+    let mut stage_seek_width = use_signal(|| 560.0_f64);
+    let mut stage_seek_scrubbing = use_signal(|| false);
+    let has_active_engine_media = engine.is_some_and(|eng| (eng.state)().source.is_some());
+    let show_video_backdrop = !(has_active_engine_media && current.kind == MediaKind::Video);
 
     let stage_class = match mode {
         StageMode::Fullscreen => "vlc-video-stage vlc-video-stage-fullscreen",
@@ -68,10 +64,11 @@ pub fn VideoStage() -> Element {
             "data-stage-mode": mode.as_attr(),
             onpointerenter: move |_| osd_visible.set(true),
             onpointerleave: move |_| {
-                if playing {
+                if (state.is_playing)() && state.settings.read().auto_hide_controls {
                     osd_visible.set(false);
                 }
                 hover_secs.set(None);
+                stage_seek_scrubbing.set(false);
             },
 
             div {
@@ -81,10 +78,7 @@ pub fn VideoStage() -> Element {
                 style: "{vfx_style}",
                 onclick: move |_| {
                     if state.settings.read().click_video_to_pause {
-                        state.toggle_play();
-                        if let Some(eng) = engine {
-                            eng.toggle_play();
-                        }
+                        toggle_play_current(state, engine);
                         state.show_osd("Click", if (state.is_playing)() { "Play" } else { "Pause" });
                     }
                 },
@@ -97,12 +91,45 @@ pub fn VideoStage() -> Element {
                     state.stage_mode.set(next);
                     state.show_osd("F", if next == StageMode::Fullscreen { "Fullscreen" } else { "Windowed" });
                 },
+                onwheel: move |evt| {
+                    let action = state.settings.read().scroll_wheel_action.clone();
+                    if action == "Disabled" || action == "None" {
+                        return;
+                    }
+                    evt.prevent_default();
+                    let dy = evt.delta().strip_units().y;
+                    let up = dy < 0.0;
+                    if action.starts_with("Seek") {
+                        let d = f64::from(state.current_item().duration_secs.max(1));
+                        let target = ((state.position_secs)() + if up { 5.0 } else { -5.0 }).clamp(0.0, d);
+                        state.seek(target);
+                        if let Some(eng) = engine {
+                            eng.seek(target);
+                        }
+                        state.show_osd("Wheel", if up { "+5s" } else { "-5s" });
+                    } else if action.starts_with("Speed") {
+                        let next = ((state.playback_speed)() + if up { 0.1 } else { -0.1 }).clamp(0.25, 4.0);
+                        let rounded = (next * 20.0).round() / 20.0;
+                        state.playback_speed.set(rounded);
+                        if let Some(eng) = engine {
+                            eng.set_speed(rounded);
+                        }
+                        state.show_osd("Wheel", format!("Speed {rounded:.2}x"));
+                    } else {
+                        let max_v = f64::from(state.settings.read().max_volume_pct.max(100));
+                        let next = ((state.volume_pct)() + if up { 5.0 } else { -5.0 }).clamp(0.0, max_v).round();
+                        set_volume_with_engine(state, engine, next);
+                        state.show_osd("Wheel", format!("Vol {next:.0}%"));
+                    }
+                },
                 if engine.is_some() {
                     Player::VideoSurface { class: "vlc-engine-surface" }
                 }
-                div { class: "vlc-video-backdrop-art",
-                    span { class: "vlc-video-title-watermark", "{current.title}" }
-                    span { class: "vlc-media-sub", "{current.resolution} · {current.codec} · Aspect {aspect.label()}" }
+                if show_video_backdrop {
+                    div { class: "vlc-video-backdrop-art",
+                        span { class: "vlc-video-title-watermark", "{current.title}" }
+                        span { class: "vlc-media-sub", "{current.resolution} · {current.codec} · Aspect {aspect.label()}" }
+                    }
                 }
             }
 
@@ -175,7 +202,7 @@ pub fn VideoStage() -> Element {
                             aria_label: "Toggle Fullscreen",
                             onclick: move |evt| {
                                 evt.stop_propagation();
-                                let next = if mode == StageMode::Fullscreen {
+                                let next = if (state.stage_mode)() == StageMode::Fullscreen {
                                     StageMode::Embedded
                                 } else {
                                     StageMode::Fullscreen
@@ -190,7 +217,7 @@ pub fn VideoStage() -> Element {
                             aria_label: "Toggle Mini Player",
                             onclick: move |evt| {
                                 evt.stop_propagation();
-                                let next = if mode == StageMode::MiniPlayer {
+                                let next = if (state.stage_mode)() == StageMode::MiniPlayer {
                                     StageMode::Embedded
                                 } else {
                                     StageMode::MiniPlayer
@@ -214,7 +241,7 @@ pub fn VideoStage() -> Element {
                     }
                 }
 
-                if active_sub != "off" {
+                if active_sub != "off" && !has_active_engine_media {
                     div {
                         class: "vlc-stage-caption",
                         "data-testid": "stage-subtitle-overlay",
@@ -242,7 +269,46 @@ pub fn VideoStage() -> Element {
                             "Preview {format_time(h_sec)}"
                         }
                     }
-                    div { class: "vlc-stage-seek-track",
+                    div {
+                        class: "vlc-stage-seek-track",
+                        onmounted: move |evt| {
+                            spawn(async move {
+                                if let Ok(rect) = evt.get_client_rect().await {
+                                    let w = rect.width();
+                                    if w > 24.0 {
+                                        stage_seek_width.set(w);
+                                    }
+                                }
+                            });
+                        },
+                        onmousedown: move |evt| {
+                            evt.stop_propagation();
+                            stage_seek_scrubbing.set(true);
+                            let w = (stage_seek_width)().max(1.0);
+                            let d = f64::from(state.current_item().duration_secs.max(1));
+                            let target = (evt.element_coordinates().x / w).clamp(0.0, 1.0) * d;
+                            state.seek(target);
+                            if let Some(eng) = engine {
+                                eng.seek(target);
+                            }
+                        },
+                        onmousemove: move |evt| {
+                            let w = (stage_seek_width)().max(1.0);
+                            let d = f64::from(state.current_item().duration_secs.max(1));
+                            let target = (evt.element_coordinates().x / w).clamp(0.0, 1.0) * d;
+                            hover_secs.set(Some(target as u32));
+                            if (stage_seek_scrubbing)() {
+                                state.seek(target);
+                                if let Some(eng) = engine {
+                                    eng.seek(target);
+                                }
+                            }
+                        },
+                        onmouseup: move |_| stage_seek_scrubbing.set(false),
+                        onmouseleave: move |_| {
+                            stage_seek_scrubbing.set(false);
+                            hover_secs.set(None);
+                        },
                         div {
                             class: "vlc-stage-seek-fill",
                             style: "width: {pct:.2}%;",
@@ -270,10 +336,7 @@ pub fn VideoStage() -> Element {
                                 aria_label: if playing { "Pause video" } else { "Play video" },
                                 onclick: move |evt| {
                                     evt.stop_propagation();
-                                    state.toggle_play();
-                                    if let Some(eng) = engine {
-                                        eng.toggle_play();
-                                    }
+                                    toggle_play_current(state, engine);
                                 },
                                 if playing { Pause { size: "15px" } } else { Play { size: "15px" } }
                             }
@@ -305,9 +368,11 @@ pub fn VideoStage() -> Element {
                                 "data-testid": "ab-loop-btn",
                                 onclick: move |evt| {
                                     evt.stop_propagation();
-                                    let (next_a, next_b) = match (loop_a, loop_b) {
-                                        (None, _) => (Some(pos), None),
-                                        (Some(a), None) => (Some(a), Some((pos.max(a + 5.0)).min(dur))),
+                                    let cur_pos = (state.position_secs)();
+                                    let cur_dur = f64::from(state.current_item().duration_secs.max(1));
+                                    let (next_a, next_b) = match ((state.loop_a)(), (state.loop_b)()) {
+                                        (None, _) => normalize_ab_loop(Some(cur_pos), None, cur_dur),
+                                        (Some(a), None) => normalize_ab_loop(Some(a), Some(cur_pos), cur_dur),
                                         (Some(_), Some(_)) => (None, None),
                                     };
                                     state.loop_a.set(next_a);

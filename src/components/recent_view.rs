@@ -1,10 +1,12 @@
-use crate::state::{format_time, use_player_state, MediaKind};
+use crate::state::{format_time, play_item_at, use_player_state, MediaKind};
 use dioxus::prelude::*;
+use dioxus_blitzplay::PlayerContext;
 use dioxus_icons::lucide::{Clock, Film, Music, Play, Trash2};
 
 #[component]
 pub fn RecentView() -> Element {
     let mut state = use_player_state();
+    let engine = try_use_context::<PlayerContext>();
     let mut filter = use_signal(|| "all");
     let items = state.library.read().clone();
     let save_enabled = state.settings.read().save_recent_history;
@@ -41,7 +43,9 @@ pub fn RecentView() -> Element {
                         onclick: move |_| {
                             for item in state.library.write().iter_mut() {
                                 item.resume_pct = 0.0;
+                                item.watched = false;
                             }
+                            state.show_osd("Recent", "Playback progress cleared");
                         },
                         Trash2 { size: "13px" }
                         span { "Clear progress" }
@@ -83,11 +87,12 @@ pub fn RecentView() -> Element {
                             class: "vlc-btn-secondary",
                             r#type: "button",
                             onclick: move |_| {
-                                state.active_index.set(idx);
-                                let resume_s = (f64::from(item.duration_secs) * item.resume_pct / 100.0).min(f64::from(item.duration_secs));
-                                state.position_secs.set(resume_s);
-                                state.is_playing.set(true);
-                                state.stage_visible.set(true);
+                                let seek_opt = if item.resume_pct > 0.5 && item.resume_pct < 99.0 {
+                                    Some((f64::from(item.duration_secs) * item.resume_pct / 100.0).min(f64::from(item.duration_secs)))
+                                } else {
+                                    None
+                                };
+                                play_item_at(state, engine, idx, seek_opt);
                             },
                             Play { size: "13px" }
                             span { if item.resume_pct > 0.0 && item.resume_pct < 99.0 { "Resume" } else { "Play" } }

@@ -33,10 +33,10 @@ fn sync_vfx_to_engine(engine: Option<PlayerContext>, vfx: VideoEffectsState) {
             eng.set_video_effects(VideoEffectsConfig::default());
         } else {
             eng.set_video_effects(VideoEffectsConfig {
-                brightness: ((vfx.brightness - 1.0) * 100.0).round() as i32,
-                contrast: ((vfx.contrast - 1.0) * 100.0).round() as i32,
-                saturation: ((vfx.saturation - 1.0) * 100.0).round() as i32,
-                gamma: ((vfx.gamma - 1.0) * 100.0).round() as i32,
+                brightness: (((vfx.brightness - 1.0) * 100.0).round() as i32).clamp(-100, 100),
+                contrast: (((vfx.contrast - 1.0) * 100.0).round() as i32).clamp(-100, 100),
+                saturation: (((vfx.saturation - 1.0) * 100.0).round() as i32).clamp(-100, 100),
+                gamma: (((vfx.gamma - 1.0) * 100.0).round() as i32).clamp(-100, 100),
                 rotation_deg: vfx.rotation.degrees() as u16,
             });
         }
@@ -68,6 +68,7 @@ pub fn EqualizerPopover() -> Element {
     let preamp = (state.eq_preamp_db)();
     let vfx = (state.video_effects)();
     let spat = (state.spatializer)();
+    let audio_delay = (state.audio_delay_ms)();
 
     rsx! {
         section {
@@ -124,7 +125,7 @@ pub fn EqualizerPopover() -> Element {
                         }
 
                         div { class: "vlc-filter-group",
-                            for p in EqPreset::ALL {
+                            for p in EqPreset::ALL.into_iter().filter(|p| *p != EqPreset::Custom) {
                                 button {
                                     key: "eqp-{p.label()}",
                                     r#type: "button",
@@ -150,8 +151,8 @@ pub fn EqualizerPopover() -> Element {
                                 Slider {
                                     label: "Preamp dB",
                                     horizontal: true,
-                                    min: -20.0,
-                                    max: 20.0,
+                                    min: -12.0,
+                                    max: 12.0,
                                     step: 0.5,
                                     default_value: preamp,
                                     on_value_change: move |v: f64| {
@@ -167,7 +168,7 @@ pub fn EqualizerPopover() -> Element {
                         div { class: "vlc-eq-vertical-grid",
                             for (idx, band) in bands.into_iter().enumerate() {
                                 {
-                                    let norm = ((band.gain_db + 20.0) / 40.0 * 100.0).clamp(0.0, 100.0);
+                                    let norm = ((band.gain_db + 12.0) / 24.0 * 100.0).clamp(0.0, 100.0);
                                     // Avoid formatting -0.5 as "-0"
                                     let display_db = if band.gain_db.abs() < 0.5 { 0.0 } else { band.gain_db };
                                     rsx! {
@@ -179,11 +180,12 @@ pub fn EqualizerPopover() -> Element {
                                                 role: "slider",
                                                 tabindex: 0,
                                                 aria_label: "{band.freq}",
-                                                aria_valuemin: "-20",
-                                                aria_valuemax: "20",
+                                                aria_valuemin: "-12",
+                                                aria_valuemax: "12",
                                                 aria_valuenow: "{band.gain_db:.1}",
                                                 onclick: move |_| {
-                                                    let next = if band.gain_db >= 12.0 { -6.0 } else { (band.gain_db + 3.0).min(20.0) };
+                                                    let cur = state.eq_bands.read().get(idx).map(|b| b.gain_db).unwrap_or(0.0);
+                                                    let next = if cur >= 12.0 { -12.0 } else { (cur + 3.0).min(12.0) };
                                                     if let Some(slot) = state.eq_bands.write().get_mut(idx) {
                                                         slot.gain_db = next;
                                                     }
@@ -198,6 +200,48 @@ pub fn EqualizerPopover() -> Element {
                                             span { class: "vlc-eq-freq vlc-mono", "{band.freq}" }
                                         }
                                     }
+                                }
+                            }
+                        }
+
+                        div { class: "vlc-eq-row",
+                            span { "Audio Delay" }
+                            div { style: "display: flex; align-items: center; gap: 6px;",
+                                button {
+                                    class: "vlc-mini-btn",
+                                    r#type: "button",
+                                    onclick: move |_| {
+                                        let next = ((state.audio_delay_ms)() - 50).clamp(-2000, 2000);
+                                        state.audio_delay_ms.set(next);
+                                        if let Some(eng) = engine {
+                                            eng.set_audio_delay_ms(next);
+                                        }
+                                    },
+                                    "-50ms"
+                                }
+                                span { class: "vlc-bidi-ltr vlc-mono", style: "min-width: 60px; text-align: center;", "{audio_delay:+}ms" }
+                                button {
+                                    class: "vlc-mini-btn",
+                                    r#type: "button",
+                                    onclick: move |_| {
+                                        let next = ((state.audio_delay_ms)() + 50).clamp(-2000, 2000);
+                                        state.audio_delay_ms.set(next);
+                                        if let Some(eng) = engine {
+                                            eng.set_audio_delay_ms(next);
+                                        }
+                                    },
+                                    "+50ms"
+                                }
+                                button {
+                                    class: "vlc-mini-btn",
+                                    r#type: "button",
+                                    onclick: move |_| {
+                                        state.audio_delay_ms.set(0);
+                                        if let Some(eng) = engine {
+                                            eng.set_audio_delay_ms(0);
+                                        }
+                                    },
+                                    "0"
                                 }
                             }
                         }
@@ -278,7 +322,7 @@ pub fn EqualizerPopover() -> Element {
                                     label: "Saturation",
                                     horizontal: true,
                                     min: 0.0,
-                                    max: 3.0,
+                                    max: 2.0,
                                     step: 0.05,
                                     default_value: vfx.saturation,
                                     on_value_change: move |v: f64| {
@@ -307,6 +351,25 @@ pub fn EqualizerPopover() -> Element {
                                 }
                             }
                             span { class: "vlc-bidi-ltr vlc-mono", style: "width: 40px; text-align: right;", "{vfx.hue_deg:.0}°" }
+                        }
+
+                        div { class: "vlc-eq-row",
+                            span { style: "width: 78px;", "Gamma" }
+                            div { style: "flex: 1;",
+                                Slider {
+                                    label: "Gamma",
+                                    horizontal: true,
+                                    min: 0.2,
+                                    max: 2.0,
+                                    step: 0.05,
+                                    default_value: vfx.gamma,
+                                    on_value_change: move |v: f64| {
+                                        state.video_effects.write().gamma = v;
+                                        sync_vfx_to_engine(engine, (state.video_effects)());
+                                    },
+                                }
+                            }
+                            span { class: "vlc-bidi-ltr vlc-mono", style: "width: 40px; text-align: right;", "{vfx.gamma:.2}" }
                         }
 
                         div { class: "vlc-eq-row",
@@ -381,7 +444,7 @@ pub fn EqualizerPopover() -> Element {
                                     label: "Spatializer Size",
                                     horizontal: true,
                                     min: 0.0,
-                                    max: 1.1,
+                                    max: 1.0,
                                     step: 0.05,
                                     default_value: spat.size,
                                     on_value_change: move |v: f64| {
@@ -411,22 +474,22 @@ pub fn EqualizerPopover() -> Element {
                             span { class: "vlc-bidi-ltr vlc-mono", "{spat.width:.1}" }
                         }
                         div { class: "vlc-eq-row",
-                            span { style: "width: 58px;", "Damp" }
+                            span { style: "width: 58px;", "Wet" }
                             div { style: "flex: 1;",
                                 Slider {
-                                    label: "Spatializer Damp",
+                                    label: "Spatializer Wet",
                                     horizontal: true,
                                     min: 0.0,
                                     max: 1.0,
                                     step: 0.05,
-                                    default_value: spat.damp,
+                                    default_value: spat.wet,
                                     on_value_change: move |v: f64| {
-                                        state.spatializer.write().damp = v;
+                                        state.spatializer.write().wet = v;
                                         sync_spatializer_to_engine(engine, (state.spatializer)());
                                     },
                                 }
                             }
-                            span { class: "vlc-bidi-ltr vlc-mono", "{spat.damp:.2}" }
+                            span { class: "vlc-bidi-ltr vlc-mono", "{spat.wet:.2}" }
                         }
                     }
                 }

@@ -40,7 +40,8 @@ pub fn WaveformScrubber(
 ) -> Element {
     let dur = f64::from(duration_secs.max(1));
     let pct = (position_secs / dur * 100.0).clamp(0.0, 100.0);
-    let path_d = use_memo(move || build_waveform_path(&track_id));
+    let path_d = build_waveform_path(&track_id);
+    let mut track_width = use_signal(|| 360.0_f64);
 
     rsx! {
         div {
@@ -61,7 +62,23 @@ pub fn WaveformScrubber(
                     _ => {}
                 }
             },
-            div { class: "vlc-waveform-track",
+            div {
+                class: "vlc-waveform-track",
+                onmounted: move |evt| {
+                    spawn(async move {
+                        if let Ok(rect) = evt.get_client_rect().await {
+                            let w = rect.width();
+                            if w > 24.0 {
+                                track_width.set(w);
+                            }
+                        }
+                    });
+                },
+                onmousedown: move |evt| {
+                    let w = (track_width)().max(1.0);
+                    let ratio = (evt.element_coordinates().x / w).clamp(0.0, 1.0);
+                    on_seek.call(ratio * dur);
+                },
                 svg {
                     class: "vlc-waveform-svg",
                     view_box: "0 0 360 48",

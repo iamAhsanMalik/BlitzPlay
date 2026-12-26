@@ -1,10 +1,12 @@
-use crate::state::{format_time, use_player_state, MediaKind};
+use crate::state::{format_time, play_item_at, use_player_state, MediaKind};
 use dioxus::prelude::*;
+use dioxus_blitzplay::PlayerContext;
 use dioxus_icons::lucide::{Bookmark, ChevronRight, Film, Folder, ListPlus, Music, Play};
 
 #[component]
 pub fn FoldersView() -> Element {
     let mut state = use_player_state();
+    let engine = try_use_context::<PlayerContext>();
     let current_folder = (state.active_folder)();
     let pinned = state.pinned_folders.read().clone();
     let is_pinned = pinned.contains(&current_folder);
@@ -71,10 +73,7 @@ pub fn FoldersView() -> Element {
                         r#type: "button",
                         onclick: move |_| {
                             if let Some(first_idx) = first_file_idx {
-                                state.active_index.set(first_idx);
-                                state.position_secs.set(0.0);
-                                state.is_playing.set(true);
-                                state.stage_visible.set(true);
+                                play_item_at(state, engine, first_idx, None);
                             }
                         },
                         Play { size: "13px" }
@@ -127,10 +126,7 @@ pub fn FoldersView() -> Element {
                             class: "vlc-chip-btn",
                             r#type: "button",
                             onclick: move |_| {
-                                state.active_index.set(idx);
-                                state.position_secs.set(0.0);
-                                state.is_playing.set(true);
-                                state.stage_visible.set(true);
+                                play_item_at(state, engine, idx, None);
                             },
                             Play { size: "12px" }
                             span { "Open" }

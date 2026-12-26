@@ -1,11 +1,13 @@
 use crate::state::{
-    format_time, use_player_state, DownloadStatus, MediaKind, NavSection, PlaybackEngine,
+    format_time, play_next_item, set_language_with_dir, toggle_play_current, use_player_state,
+    DownloadStatus, MediaKind, NavSection,
 };
 use dioxus::prelude::*;
 use dioxus_blitzplay::PlayerContext;
 use dioxus_icons::lucide::{
     Bookmark, Clock, Disc3, Download, Film, Folder, House, Languages, LayoutGrid, ListMusic,
-    ListVideo, Moon, Music, Pause, Play, Radio, Settings, SkipForward, Sparkles, Sun, Wrench, X,
+    ListVideo, Monitor, Moon, Music, Pause, Play, Radio, Settings, SkipForward, Sparkles, Sun,
+    Wrench, X,
 };
 
 #[component]
@@ -23,7 +25,6 @@ pub fn MobileNavAndSheets() -> Element {
     let pos = (state.position_secs)();
     let dur = f64::from(current.duration_secs.max(1));
     let pct = (pos / dur * 100.0).clamp(0.0, 100.0);
-    let total_items = state.library.read().len().max(1);
     let active_downloads = state
         .downloads
         .read()
@@ -162,6 +163,8 @@ pub fn MobileNavAndSheets() -> Element {
                                 },
                                 if theme_mode == crate::theme::ThemeMode::Light {
                                     Sun { size: "13px" }
+                                } else if theme_mode == crate::theme::ThemeMode::System {
+                                    Monitor { size: "13px" }
                                 } else {
                                     Moon { size: "13px" }
                                 }
@@ -178,7 +181,7 @@ pub fn MobileNavAndSheets() -> Element {
                                         "Bahasa Melayu" => "Arabic (RTL)",
                                         _ => "English (US)",
                                     };
-                                    state.settings.write().language = next.to_string();
+                                    set_language_with_dir(state, next);
                                     state.show_osd("Language", next);
                                 },
                                 Languages { size: "13px" }
@@ -259,10 +262,7 @@ pub fn MobileNavAndSheets() -> Element {
                         r#type: "button",
                         aria_label: if playing { "Pause" } else { "Play" },
                         onclick: move |_| {
-                            state.toggle_play();
-                            if let Some(eng) = engine {
-                                eng.toggle_play();
-                            }
+                            toggle_play_current(state, engine);
                         },
                         if playing { Pause { size: "16px" } } else { Play { size: "16px" } }
                     }
@@ -271,12 +271,7 @@ pub fn MobileNavAndSheets() -> Element {
                         r#type: "button",
                         aria_label: "Next track",
                         onclick: move |_| {
-                            let next = ((state.active_index)() + 1) % total_items;
-                            state.active_index.set(next);
-                            state.position_secs.set(0.0);
-                            if let Some(eng) = engine {
-                                eng.play_next();
-                            }
+                            play_next_item(state, engine);
                         },
                         SkipForward { size: "16px" }
                     }

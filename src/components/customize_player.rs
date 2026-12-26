@@ -1,5 +1,6 @@
 use crate::state::{
-    default_player_profiles, use_player_state, ControlCategory, PlayerControlId, PlayerProfile,
+    default_player_profiles, set_active_profile_idx_synced, use_player_state, ControlCategory,
+    PlayerControlId, PlayerProfile,
 };
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
@@ -35,7 +36,7 @@ pub fn CustomizePlayerModal() -> Element {
             right: clone_base.right,
         });
         let idx = state.profiles.read().len() - 1;
-        state.active_profile_idx.set(idx);
+        set_active_profile_idx_synced(state, idx);
         new_profile_name.set(String::new());
         state.show_osd("Profile Created", &final_name);
     };
@@ -98,7 +99,7 @@ pub fn CustomizePlayerModal() -> Element {
                                         right: base.right,
                                     });
                                     let idx = state.profiles.read().len() - 1;
-                                    state.active_profile_idx.set(idx);
+                                    set_active_profile_idx_synced(state, idx);
                                 },
                                 Copy { size: "13px" }
                             }
@@ -109,8 +110,18 @@ pub fn CustomizePlayerModal() -> Element {
                                     title: "Delete current profile",
                                     aria_label: "Delete current profile",
                                     onclick: move |_| {
-                                        state.profiles.write().remove(active_idx);
-                                        state.active_profile_idx.set(active_idx.saturating_sub(1));
+                                        let removed = {
+                                            let mut profs = state.profiles.write();
+                                            if profs.len() > 1 && active_idx < profs.len() {
+                                                profs.remove(active_idx);
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        };
+                                        if removed {
+                                            set_active_profile_idx_synced(state, active_idx.saturating_sub(1));
+                                        }
                                     },
                                     Trash2 { size: "13px" }
                                 }
@@ -124,6 +135,8 @@ pub fn CustomizePlayerModal() -> Element {
                             r#type: "text",
                             placeholder: "Create a custom profile (e.g. Cinema, Study, Podcast)...",
                             value: "{new_profile_name}",
+                            onfocus: move |_| state.input_focused.set(true),
+                            onblur: move |_| state.input_focused.set(false),
                             oninput: move |evt| new_profile_name.set(evt.value()),
                             onkeydown: move |evt| {
                                 if evt.code() == Code::Enter {
@@ -195,7 +208,7 @@ pub fn CustomizePlayerModal() -> Element {
                                             aria_label: "Move left",
                                             onclick: move |evt| {
                                                 evt.stop_propagation();
-                                                state.profiles.write()[active_idx].left.swap(i - 1, i);
+                                                if let Some(p) = state.profiles.write().get_mut(active_idx) { if i > 0 && i < p.left.len() { p.left.swap(i - 1, i); } }
                                             },
                                             ArrowLeft { size: "11px" }
                                         }
@@ -207,7 +220,7 @@ pub fn CustomizePlayerModal() -> Element {
                                             aria_label: "Move right",
                                             onclick: move |evt| {
                                                 evt.stop_propagation();
-                                                state.profiles.write()[active_idx].left.swap(i, i + 1);
+                                                if let Some(p) = state.profiles.write().get_mut(active_idx) { if i + 1 < p.left.len() { p.left.swap(i, i + 1); } }
                                             },
                                             ArrowRight { size: "11px" }
                                         }
@@ -221,10 +234,13 @@ pub fn CustomizePlayerModal() -> Element {
                                             onclick: move |evt| {
                                                 evt.stop_propagation();
                                                 let mut profs = state.profiles.write();
-                                                let p = &mut profs[active_idx];
-                                                p.left.remove(i);
-                                                if !p.right.contains(&ctrl) {
-                                                    p.right.push(ctrl);
+                                                if let Some(p) = profs.get_mut(active_idx) {
+                                                    if i < p.left.len() {
+                                                        p.left.remove(i);
+                                                        if !p.right.contains(&ctrl) {
+                                                            p.right.push(ctrl);
+                                                        }
+                                                    }
                                                 }
                                             },
                                             ArrowLeftRight { size: "11px" }
@@ -235,7 +251,7 @@ pub fn CustomizePlayerModal() -> Element {
                                             aria_label: "Remove control",
                                             onclick: move |evt| {
                                                 evt.stop_propagation();
-                                                state.profiles.write()[active_idx].left.remove(i);
+                                                if let Some(p) = state.profiles.write().get_mut(active_idx) { if i < p.left.len() { p.left.remove(i); } }
                                             },
                                             X { size: "11px" }
                                         }
@@ -263,7 +279,7 @@ pub fn CustomizePlayerModal() -> Element {
                                             aria_label: "Move left",
                                             onclick: move |evt| {
                                                 evt.stop_propagation();
-                                                state.profiles.write()[active_idx].right.swap(i - 1, i);
+                                                if let Some(p) = state.profiles.write().get_mut(active_idx) { if i > 0 && i < p.right.len() { p.right.swap(i - 1, i); } }
                                             },
                                             ArrowLeft { size: "11px" }
                                         }
@@ -275,7 +291,7 @@ pub fn CustomizePlayerModal() -> Element {
                                             aria_label: "Move right",
                                             onclick: move |evt| {
                                                 evt.stop_propagation();
-                                                state.profiles.write()[active_idx].right.swap(i, i + 1);
+                                                if let Some(p) = state.profiles.write().get_mut(active_idx) { if i + 1 < p.right.len() { p.right.swap(i, i + 1); } }
                                             },
                                             ArrowRight { size: "11px" }
                                         }
@@ -288,10 +304,13 @@ pub fn CustomizePlayerModal() -> Element {
                                         onclick: move |evt| {
                                             evt.stop_propagation();
                                             let mut profs = state.profiles.write();
-                                            let p = &mut profs[active_idx];
-                                            p.right.remove(i);
-                                            if !p.left.contains(&ctrl) {
-                                                p.left.push(ctrl);
+                                            if let Some(p) = profs.get_mut(active_idx) {
+                                                if i < p.right.len() {
+                                                    p.right.remove(i);
+                                                    if !p.left.contains(&ctrl) {
+                                                        p.left.push(ctrl);
+                                                    }
+                                                }
                                             }
                                         },
                                         ArrowLeftRight { size: "11px" }
@@ -302,7 +321,7 @@ pub fn CustomizePlayerModal() -> Element {
                                         aria_label: "Remove control",
                                         onclick: move |evt| {
                                             evt.stop_propagation();
-                                            state.profiles.write()[active_idx].right.remove(i);
+                                            if let Some(p) = state.profiles.write().get_mut(active_idx) { if i < p.right.len() { p.right.remove(i); } }
                                         },
                                         X { size: "11px" }
                                     }
@@ -336,7 +355,7 @@ pub fn CustomizePlayerModal() -> Element {
                                                     r#type: "button",
                                                     onclick: move |_| {
                                                         let mut profs = state.profiles.write();
-                                                        let p = &mut profs[active_idx];
+                                                        let Some(p) = profs.get_mut(active_idx) else { return; };
                                                         if (target_zone)() == "left" {
                                                             if let Some(pos) = p.left.iter().position(|c| *c == ctrl) {
                                                                 if ctrl != PlayerControlId::Play {
@@ -379,7 +398,7 @@ pub fn CustomizePlayerModal() -> Element {
                         r#type: "button",
                         onclick: move |_| {
                             state.profiles.set(default_player_profiles());
-                            state.active_profile_idx.set(0);
+                            set_active_profile_idx_synced(state, 0);
                         },
                         RotateCcw { size: "13px" }
                         span { "Reset All Profiles" }

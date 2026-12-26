@@ -1,4 +1,4 @@
-use crate::state::{format_time, use_player_state, MediaKind, PlaylistEntry};
+use crate::state::{format_time, play_item_at, use_player_state, MediaKind, PlaylistEntry};
 use dioxus::prelude::*;
 use dioxus_blitzplay::PlayerContext;
 use dioxus_icons::lucide::{
@@ -43,6 +43,8 @@ pub fn PlaylistsView() -> Element {
                         r#type: "text",
                         placeholder: "Playlist title (e.g., Weekend Watchlist)",
                         value: "{new_name}",
+                        onfocus: move |_| state.input_focused.set(true),
+                        onblur: move |_| state.input_focused.set(false),
                         oninput: move |evt| new_name.set(evt.value()),
                     }
                     button {
@@ -51,12 +53,14 @@ pub fn PlaylistsView() -> Element {
                         onclick: move |_| {
                             let name = (new_name)().trim().to_string();
                             if !name.is_empty() {
-                                let id = name.to_lowercase().replace(' ', "-");
+                                let slug = name.to_lowercase().replace(' ', "-");
+                                let id = format!("{slug}-{}", state.playlists.read().len() + 1);
+                                let cur_id = state.current_item().id;
                                 state.playlists.write().push(PlaylistEntry {
                                     id,
                                     name,
                                     description: "Custom user playlist".to_string(),
-                                    item_ids: vec!["sintel", "big-buck-bunny"],
+                                    item_ids: vec![cur_id],
                                 });
                                 let new_len = state.playlists.read().len();
                                 selected_pl.set(new_len.saturating_sub(1));
@@ -93,16 +97,13 @@ pub fn PlaylistsView() -> Element {
                                 button {
                                     class: "vlc-chip-btn vlc-chip-btn-active",
                                     r#type: "button",
-                                    onclick: move |evt| {
-                                        evt.stop_propagation();
-                                        if let Some(first_id) = pl.item_ids.first() {
-                                            if let Some(lib_idx) = state.library.read().iter().position(|m| m.id == *first_id) {
-                                                state.active_index.set(lib_idx);
-                                                state.position_secs.set(0.0);
-                                                state.is_playing.set(true);
-                                                state.stage_visible.set(true);
-                                                if let Some(eng) = engine {
-                                                    eng.play();
+                                    onclick: {
+                                        let play_first_id = pl.item_ids.first().cloned();
+                                        move |evt| {
+                                            evt.stop_propagation();
+                                            if let Some(ref first_id) = play_first_id {
+                                                if let Some(lib_idx) = state.library.read().iter().position(|m| &m.id == first_id) {
+                                                    play_item_at(state, engine, lib_idx, None);
                                                 }
                                             }
                                         }
@@ -113,10 +114,18 @@ pub fn PlaylistsView() -> Element {
                                 button {
                                     class: "vlc-chip-btn",
                                     r#type: "button",
-                                    onclick: move |evt| {
-                                        evt.stop_propagation();
-                                        state.queue_shuffle.set(true);
-                                        state.queue_open.set(true);
+                                    onclick: {
+                                        let ids = pl.item_ids.clone();
+                                        move |evt| {
+                                            evt.stop_propagation();
+                                            state.queue_shuffle.set(true);
+                                            if let Some(pick_id) = ids.last().or_else(|| ids.first()) {
+                                                if let Some(lib_idx) = state.library.read().iter().position(|m| &m.id == pick_id) {
+                                                    play_item_at(state, engine, lib_idx, None);
+                                                }
+                                            }
+                                            state.show_osd("Shuffle", "Playlist Shuffle On");
+                                        }
                                     },
                                     Shuffle { size: "12px" }
                                     span { "Shuffle" }
@@ -126,11 +135,14 @@ pub fn PlaylistsView() -> Element {
                                         class: "vlc-icon-btn",
                                         r#type: "button",
                                         aria_label: "Delete playlist",
-                                        onclick: move |evt| {
-                                            evt.stop_propagation();
-                                            state.playlists.write().remove(idx);
-                                            selected_pl.set(0);
-                                            mobile_detail_open.set(false);
+                                        onclick: {
+                                            let del_id = pl.id.clone();
+                                            move |evt| {
+                                                evt.stop_propagation();
+                                                state.playlists.write().retain(|p| p.id != del_id);
+                                                selected_pl.set(0);
+                                                mobile_detail_open.set(false);
+                                            }
                                         },
                                         Trash2 { size: "13px" }
                                     }
@@ -159,44 +171,59 @@ pub fn PlaylistsView() -> Element {
                                 h3 { class: "vlc-pl-detail-title", "{active_pl.name}" }
                                 p { class: "vlc-pl-desc", "{active_pl.description}" }
                             }
-                            button {
-                                class: "vlc-btn-accent",
-                                r#type: "button",
-                                onclick: {
-                                    let first_id = active_pl.item_ids.first().copied();
-                                    move |_| {
-                                        if let Some(fid) = first_id {
-                                            if let Some(lib_idx) = state.library.read().iter().position(|m| m.id == fid) {
-                                                state.active_index.set(lib_idx);
-                                                state.position_secs.set(0.0);
-                                                state.is_playing.set(true);
-                                                state.stage_visible.set(true);
-                                                if let Some(eng) = engine {
-                                                    eng.play();
+                            div { style: "display: flex; align-items: center; gap: 6px;",
+                                button {
+                                    class: "vlc-btn-secondary",
+                                    r#type: "button",
+                                    onclick: {
+                                        let pl_id = active_pl.id.clone();
+                                        move |_| {
+                                            let cur = state.current_item();
+                                            let mut added = false;
+                                            {
+                                                let mut list = state.playlists.write();
+                                                if let Some(pl) = list.iter_mut().find(|p| p.id == pl_id) {
+                                                    if !pl.item_ids.iter().any(|x| x == &cur.id) {
+                                                        pl.item_ids.push(cur.id.clone());
+                                                        added = true;
+                                                    }
+                                                }
+                                            }
+                                            if added {
+                                                state.show_osd("Playlist", format!("Added {}", cur.title));
+                                            }
+                                        }
+                                    },
+                                    Plus { size: "13px" }
+                                    span { "Add Current" }
+                                }
+                                button {
+                                    class: "vlc-btn-accent",
+                                    r#type: "button",
+                                    onclick: {
+                                        let first_id = active_pl.item_ids.first().cloned();
+                                        move |_| {
+                                            if let Some(ref fid) = first_id {
+                                                if let Some(lib_idx) = state.library.read().iter().position(|m| &m.id == fid) {
+                                                    play_item_at(state, engine, lib_idx, None);
                                                 }
                                             }
                                         }
-                                    }
-                                },
-                                Play { size: "13px" }
-                                span { "Play All" }
+                                    },
+                                    Play { size: "13px" }
+                                    span { "Play All" }
+                                }
                             }
                         }
 
                         div { class: "vlc-recent-list",
-                            for id in active_pl.item_ids.iter().copied() {
+                            for id in active_pl.item_ids.iter().cloned() {
                                 if let Some((lib_idx, item)) = library.iter().enumerate().find(|(_, m)| m.id == id) {
                                     div {
                                         key: "pli-{active_pl.id}-{item.id}",
                                         class: if (state.active_index)() == lib_idx { "vlc-recent-row vlc-queue-item-active" } else { "vlc-recent-row" },
                                         onclick: move |_| {
-                                            state.active_index.set(lib_idx);
-                                            state.position_secs.set(0.0);
-                                            state.is_playing.set(true);
-                                            state.stage_visible.set(true);
-                                            if let Some(eng) = engine {
-                                                eng.play();
-                                            }
+                                            play_item_at(state, engine, lib_idx, None);
                                         },
                                         div { class: "vlc-recent-icon",
                                             if item.kind == MediaKind::Video {
@@ -215,16 +242,27 @@ pub fn PlaylistsView() -> Element {
                                             r#type: "button",
                                             onclick: move |evt| {
                                                 evt.stop_propagation();
-                                                state.active_index.set(lib_idx);
-                                                state.position_secs.set(0.0);
-                                                state.is_playing.set(true);
-                                                state.stage_visible.set(true);
-                                                if let Some(eng) = engine {
-                                                    eng.play();
-                                                }
+                                                play_item_at(state, engine, lib_idx, None);
                                             },
                                             Play { size: "12px" }
                                             span { "Play" }
+                                        }
+                                        button {
+                                            class: "vlc-icon-btn",
+                                            r#type: "button",
+                                            aria_label: "Remove track from playlist",
+                                            onclick: {
+                                                let pl_id = active_pl.id.clone();
+                                                let rm_id = id.clone();
+                                                move |evt| {
+                                                    evt.stop_propagation();
+                                                    let mut list = state.playlists.write();
+                                                    if let Some(pl) = list.iter_mut().find(|p| p.id == pl_id) {
+                                                        pl.item_ids.retain(|x| x != &rm_id);
+                                                    }
+                                                }
+                                            },
+                                            Trash2 { size: "12px" }
                                         }
                                     }
                                 }

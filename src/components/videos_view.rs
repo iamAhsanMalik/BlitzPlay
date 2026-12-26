@@ -1,4 +1,4 @@
-use crate::state::{format_time, use_player_state, MediaItem, MediaKind};
+use crate::state::{format_time, play_item_at, use_player_state, MediaItem, MediaKind};
 use dioxus::prelude::*;
 use dioxus_blitzplay::PlayerContext;
 use dioxus_components::badge::{Badge, BadgeVariant};
@@ -17,6 +17,7 @@ enum ResolutionFilter {
     All,
     Uhd4k,
     Hd1080,
+    Local,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -33,7 +34,7 @@ pub fn VideosView() -> Element {
     let mut view_mode = use_signal(|| VideoViewMode::Grid);
     let mut res_filter = use_signal(|| ResolutionFilter::All);
     let mut watched_filter = use_signal(|| WatchedFilter::All);
-    let mut info_item = use_signal(|| None::<MediaItem>);
+    let mut info_item = use_context_provider(|| Signal::new(None::<MediaItem>));
 
     let items = state.library.read().clone();
     let filtered: Vec<(usize, MediaItem)> = items
@@ -44,6 +45,7 @@ pub fn VideosView() -> Element {
             ResolutionFilter::All => true,
             ResolutionFilter::Uhd4k => item.resolution.contains("4K"),
             ResolutionFilter::Hd1080 => item.resolution.contains("1080"),
+            ResolutionFilter::Local => item.source_uri.is_some(),
         })
         .filter(|(_, item)| match watched_filter() {
             WatchedFilter::All => true,
@@ -74,6 +76,9 @@ pub fn VideosView() -> Element {
                 if r.watched { "Watched" } else { "{r.resume_pct:.0}%" }
             }
         }),
+        GridColumn::new("actions", "Actions", |r: &MediaItem| {
+            rsx! { VideoTableRowActions { item: r.clone() } }
+        }),
     ];
 
     rsx! {
@@ -84,6 +89,7 @@ pub fn VideosView() -> Element {
                         ("All Res", ResolutionFilter::All),
                         ("4K", ResolutionFilter::Uhd4k),
                         ("1080p", ResolutionFilter::Hd1080),
+                        ("Local", ResolutionFilter::Local),
                     ] {
                         button {
                             key: "{label}",
@@ -138,13 +144,7 @@ pub fn VideosView() -> Element {
                             div {
                                 class: "vlc-media-thumb vlc-art-{item.id}",
                                 onclick: move |_| {
-                                    state.active_index.set(idx);
-                                    state.position_secs.set(0.0);
-                                    state.is_playing.set(true);
-                                    state.stage_visible.set(true);
-                                    if let Some(eng) = engine {
-                                        eng.play();
-                                    }
+                                    play_item_at(state, engine, idx, None);
                                 },
                                 div { class: "vlc-thumb-center-overlay",
                                     span { class: "vlc-resume-play-badge",
@@ -164,13 +164,7 @@ pub fn VideosView() -> Element {
                                         class: "vlc-mini-btn vlc-chip-active",
                                         r#type: "button",
                                         onclick: move |_| {
-                                            state.active_index.set(idx);
-                                            state.position_secs.set(0.0);
-                                            state.is_playing.set(true);
-                                            state.stage_visible.set(true);
-                                            if let Some(eng) = engine {
-                                                eng.play();
-                                            }
+                                            play_item_at(state, engine, idx, None);
                                         },
                                         Play { size: "12px" }
                                         span { "Play" }
@@ -243,9 +237,57 @@ pub fn VideosView() -> Element {
                             span { "{detail.codec}" }
                             span { class: "vlc-media-sub", "Duration" }
                             span { class: "vlc-bidi-ltr", "{format_time(detail.duration_secs)}" }
+                            if let Some(uri) = &detail.source_uri {
+                                span { class: "vlc-media-sub", "Source" }
+                                span { class: "vlc-mono vlc-bidi-ltr", style: "word-break: break-all;", "{uri}" }
+                            }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+#[component]
+fn VideoTableRowActions(item: MediaItem) -> Element {
+    let mut state = use_player_state();
+    let engine = try_use_context::<PlayerContext>();
+    let mut info_item = use_context::<Signal<Option<MediaItem>>>();
+    let row_id_play = item.id.clone();
+    let row_id_watch = item.id.clone();
+    let is_watched = item.watched;
+    let detail = item;
+    rsx! {
+        div { style: "display: flex; align-items: center; gap: 4px;",
+            button {
+                class: "vlc-mini-btn vlc-chip-active",
+                r#type: "button",
+                onclick: move |_| {
+                    if let Some(idx) = state.library.read().iter().position(|m| m.id == row_id_play) {
+                        play_item_at(state, engine, idx, None);
+                    }
+                },
+                Play { size: "11px" }
+                span { "Play" }
+            }
+            button {
+                class: "vlc-mini-btn",
+                r#type: "button",
+                onclick: move |_| {
+                    if let Some(slot) = state.library.write().iter_mut().find(|m| m.id == row_id_watch) {
+                        slot.watched = !slot.watched;
+                    }
+                },
+                Check { size: "11px" }
+                span { if is_watched { "Watched" } else { "Mark" } }
+            }
+            button {
+                class: "vlc-mini-btn",
+                r#type: "button",
+                aria_label: "Media Info",
+                onclick: move |_| info_item.set(Some(detail.clone())),
+                Info { size: "11px" }
             }
         }
     }

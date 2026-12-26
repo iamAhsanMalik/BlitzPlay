@@ -1,4 +1,5 @@
 use crate::components::icons::VlcConeSvg;
+use crate::state::set_active_profile_idx_synced;
 use crate::state::use_player_state;
 use crate::theme::{AccentPreset, ThemeMode};
 use dioxus::prelude::*;
@@ -17,13 +18,13 @@ pub fn OnboardingWizard() -> Element {
     let active_theme = (state.theme_mode)();
     let active_accent = (state.accent_preset)();
     let profiles = state.profiles.read().clone();
-    let active_prof = (state.active_profile_idx)();
+    let active_prof = (state.active_profile_idx)().min(profiles.len().saturating_sub(1));
 
     rsx! {
         div {
             class: "vlc-modal-backdrop",
             "data-testid": "onboarding-wizard",
-            onclick: move |_| state.onboarding_open.set(false),
+            onclick: move |_| { state.onboarding_open.set(false); step.set(0); },
             div {
                 class: "vlc-onb-modal",
                 onclick: move |evt| evt.stop_propagation(),
@@ -45,7 +46,7 @@ pub fn OnboardingWizard() -> Element {
                         class: "vlc-icon-btn",
                         r#type: "button",
                         aria_label: "Close welcome setup",
-                        onclick: move |_| state.onboarding_open.set(false),
+                        onclick: move |_| { state.onboarding_open.set(false); step.set(0); },
                         X { size: "16px" }
                     }
                 }
@@ -104,7 +105,7 @@ pub fn OnboardingWizard() -> Element {
                                         key: "op-{idx}-{prof.name}",
                                         class: if idx == active_prof { "vlc-onb-card vlc-onb-card-active" } else { "vlc-onb-card" },
                                         r#type: "button",
-                                        onclick: move |_| state.active_profile_idx.set(idx),
+                                        onclick: move |_| set_active_profile_idx_synced(state, idx),
                                         span { class: "vlc-onb-card-label", "{prof.name}" }
                                         span { class: "vlc-onb-card-meta vlc-mono", "{prof.left.len()} left · {prof.right.len()} right" }
                                     }
@@ -141,7 +142,7 @@ pub fn OnboardingWizard() -> Element {
                         button {
                             class: "vlc-chip-btn",
                             r#type: "button",
-                            onclick: move |_| state.onboarding_open.set(false),
+                            onclick: move |_| { state.onboarding_open.set(false); step.set(0); },
                             "Skip"
                         }
                     }
