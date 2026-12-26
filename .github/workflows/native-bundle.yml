@@ -170,9 +170,31 @@ jobs:
           }
           lib.exe /nologo /def:$($defFile.FullName) /out:"$mpvDir\mpv.lib" /machine:x64
           Copy-Item -Path $dllFile.FullName -Destination "libmpv-2.dll" -Force
-          # Inject libmpv-2.dll into [bundle] resources so NSIS and MSI installers bundle it next to blitzplay.exe
+          # Bundle official yt-dlp.exe and ffmpeg.exe next to blitzplay.exe for instant YouTube 4K/8K playback & muxing
+          Write-Host "Downloading yt-dlp.exe..."
+          Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "yt-dlp.exe"
+          Write-Host "Downloading ffmpeg.exe (BtbN win64-gpl)..."
+          $ffRelease = Invoke-RestMethod -Uri "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest" -Headers $headers
+          $ffAsset = $ffRelease.assets | Where-Object { $_.name -match '^ffmpeg-master-latest-win64-gpl\.zip$' } | Select-Object -First 1
+          if (-not $ffAsset) {
+            $ffAsset = $ffRelease.assets | Where-Object { $_.name -match 'win64-gpl\.zip$' -and $_.name -notmatch 'shared' } | Select-Object -First 1
+          }
+          $bundledResources = @('"libmpv-2.dll"', '"yt-dlp.exe"')
+          if ($ffAsset) {
+            Invoke-WebRequest -Uri $ffAsset.browser_download_url -OutFile "ffmpeg-win64.zip"
+            New-Item -ItemType Directory -Force -Path "ffmpeg-win64" | Out-Null
+            7z x "ffmpeg-win64.zip" -o"ffmpeg-win64" -y | Out-Null
+            $ffExe = Get-ChildItem -Path "ffmpeg-win64" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+            if ($ffExe) {
+              Copy-Item -Path $ffExe.FullName -Destination "ffmpeg.exe" -Force
+              $bundledResources += '"ffmpeg.exe"'
+              Write-Host "Bundled ffmpeg.exe successfully."
+            }
+          }
+          # Inject bundled runtime resources into [bundle] so NSIS and MSI installers place them next to blitzplay.exe
+          $resList = $bundledResources -join ", "
           $toml = Get-Content -Raw "Dioxus.toml"
-          $toml = $toml -replace '\[bundle\]\r?\n', "[bundle]`nresources = [`"libmpv-2.dll`"]`n"
+          $toml = $toml -replace '\[bundle\]\r?\n', "[bundle]`nresources = [$resList]`n"
           Set-Content -Path "Dioxus.toml" -Value $toml -NoNewline
           "MPV_LIB_DIR=$mpvDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
@@ -269,8 +291,10 @@ jobs:
             $portableDir = "dist/portable-stage"
             New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
             Copy-Item -Path $exe.FullName -Destination "$portableDir\blitzplay.exe" -Force
-            if (Test-Path "libmpv-2.dll") {
-              Copy-Item -Path "libmpv-2.dll" -Destination "$portableDir\libmpv-2.dll" -Force
+            foreach ($extra in @("libmpv-2.dll", "yt-dlp.exe", "ffmpeg.exe")) {
+              if (Test-Path $extra) {
+                Copy-Item -Path $extra -Destination "$portableDir\$extra" -Force
+              }
             }
             Compress-Archive -Path "$portableDir\*" -DestinationPath "dist/native/blitzplay-windows-x64-portable.zip" -Force
           }

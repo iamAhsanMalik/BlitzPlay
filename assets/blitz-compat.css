@@ -257,6 +257,16 @@
   gap: 8px;
 }
 
+.vlc-thumb-corner-row > *,
+.vlc-thumb-corner-row .badge,
+.vlc-thumb-corner-row [data-slot="badge"] {
+  white-space: nowrap;
+  flex-shrink: 0;
+  width: auto;
+  height: auto;
+  line-height: 1.2;
+}
+
 .vlc-resume-play-badge {
   width: 38px;
   height: 38px;

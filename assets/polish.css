@@ -327,13 +327,27 @@
 .vlc-dropzone-copy {
   display: flex;
   flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 560px;
+  flex-shrink: 0;
   gap: 4px;
+  text-align: center;
+}
+
+.vlc-dropzone-copy .vlc-media-title,
+.vlc-dropzone-copy .vlc-media-sub {
+  width: 100%;
+  text-align: center;
+  white-space: normal;
 }
 
 .vlc-dropzone-formats {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
+  width: 100%;
+  flex-shrink: 0;
   gap: 6px;
 }
 
@@ -342,6 +356,8 @@
   border-radius: var(--vlc-r-ring);
   font-size: 10.5px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   background: var(--vlc-bg-deep);
   border: 1px solid var(--vlc-border);
   color: var(--vlc-text-muted);
@@ -351,10 +367,13 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  width: 100%;
+  flex-shrink: 0;
   justify-content: center;
 }
 
-.vlc-dropzone-primary-btn {
+.vlc-dropzone-primary-btn,
+.vlc-dropzone-actions .vlc-quick-open-btn {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -362,6 +381,8 @@
   border-radius: var(--vlc-r-md);
   font-size: 0.8rem;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 

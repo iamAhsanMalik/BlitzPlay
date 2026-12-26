@@ -263,7 +263,8 @@ mod web_idb {
             db.close();
             return;
         };
-        let Ok(put_req) = store.put_with_key(&JsValue::from_str(&json), &JsValue::from_str(STATE_KEY))
+        let Ok(put_req) =
+            store.put_with_key(&JsValue::from_str(&json), &JsValue::from_str(STATE_KEY))
         else {
             db.close();
             return;
