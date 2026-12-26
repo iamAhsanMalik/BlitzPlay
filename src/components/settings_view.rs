@@ -1,6 +1,10 @@
-use crate::state::{use_player_state, AspectMode, ControlBarProfile, SettingsState};
+use crate::state::{
+    set_language_with_dir, set_volume_with_engine, sync_control_bar_profile, to_engine_aspect,
+    use_player_state, AspectMode, ControlBarProfile, SettingsState,
+};
 use crate::theme::{AccentPreset, LayoutDir, ThemeMode};
 use dioxus::prelude::*;
+use dioxus_blitzplay::PlayerContext;
 use dioxus_icons::lucide::{
     Activity, ArrowLeft, AudioLines, Captions, ChevronRight, Disc, Film, Folder, Info, Keyboard,
     Monitor, Network, Palette, Puzzle, RotateCcw, Search, Settings, Shield, SlidersHorizontal,
@@ -136,7 +140,10 @@ fn SettingLabel(
 #[component]
 pub fn SettingsView() -> Element {
     let mut state = use_player_state();
+    let engine = try_use_context::<PlayerContext>();
     let mut category = use_signal(|| SettingsCategory::General);
+    let mut confirm_reset = use_signal(|| false);
+    let mut confirm_clear_history = use_signal(|| false);
     let mut active_info = use_signal(|| Option::<&'static str>::None);
     let mut search_query = use_signal(String::new);
     let mut show_advanced = use_signal(|| false);
@@ -212,6 +219,8 @@ pub fn SettingsView() -> Element {
                         r#type: "text",
                         placeholder: "Filter 13 categories...",
                         value: "{search_query}",
+                        onfocus: move |_| state.input_focused.set(true),
+                        onblur: move |_| state.input_focused.set(false),
                         oninput: move |evt| search_query.set(evt.value()),
                     }
                 }
@@ -315,16 +324,34 @@ pub fn SettingsView() -> Element {
                         p { class: "vlc-set-page-sub", "{cur_cat.subtitle()}" }
                     }
                     button {
-                        class: "vlc-chip-btn",
+                        class: if (confirm_reset)() { "vlc-btn-danger" } else { "vlc-chip-btn" },
                         r#type: "button",
                         onclick: move |_| {
+                            if state.settings.read().confirm_dialogs && !(confirm_reset)() {
+                                confirm_reset.set(true);
+                                return;
+                            }
+                            confirm_reset.set(false);
+                            confirm_clear_history.set(false);
+                            history_cleared_msg.set(false);
+                            active_info.set(None);
                             state.settings.set(SettingsState::default());
                             state.theme_mode.set(ThemeMode::Dark);
                             state.accent_preset.set(AccentPreset::VlcOrange);
                             state.layout_dir.set(LayoutDir::Ltr);
+                            state.aspect_mode.set(AspectMode::Ratio16x9);
+                            state.audio_delay_ms.set(0);
+                            state.subtitle_delay_ms.set(0);
+                            sync_control_bar_profile(state, ControlBarProfile::Standard);
+                            if let Some(eng) = engine {
+                                eng.set_aspect(to_engine_aspect(AspectMode::Ratio16x9));
+                                eng.set_audio_delay_ms(0);
+                                eng.set_subtitle_delay_ms(0);
+                            }
+                            state.show_osd("Settings", "Reset to defaults");
                         },
                         RotateCcw { size: "13px" }
-                        span { "Reset defaults" }
+                        span { if (confirm_reset)() { "Confirm Reset?" } else { "Reset defaults" } }
                     }
                 }
 
@@ -347,12 +374,7 @@ pub fn SettingsView() -> Element {
                                             class: if cfg.language == lang { "vlc-seg-btn vlc-seg-btn-active" } else { "vlc-seg-btn" },
                                             r#type: "button",
                                             onclick: move |_| {
-                                                state.settings.write().language = lang.to_string();
-                                                if lang.contains("RTL") || lang.contains("Urdu") {
-                                                    state.layout_dir.set(LayoutDir::Rtl);
-                                                } else {
-                                                    state.layout_dir.set(LayoutDir::Ltr);
-                                                }
+                                                set_language_with_dir(state, lang);
                                             },
                                             "{lang}"
                                         }
@@ -612,7 +634,7 @@ pub fn SettingsView() -> Element {
                                             key: "cbp-{prof.label()}",
                                             class: if (state.control_bar_profile)() == prof { "vlc-seg-btn vlc-seg-btn-active" } else { "vlc-seg-btn" },
                                             r#type: "button",
-                                            onclick: move |_| state.control_bar_profile.set(prof),
+                                            onclick: move |_| sync_control_bar_profile(state, prof),
                                             "{prof.label()}"
                                         }
                                     }
@@ -739,6 +761,8 @@ pub fn SettingsView() -> Element {
                                     r#type: "text",
                                     placeholder: "e.g. private|tmp|draft",
                                     value: "{cfg.history_ignore_regex}",
+                                    onfocus: move |_| state.input_focused.set(true),
+                                    onblur: move |_| state.input_focused.set(false),
                                     oninput: move |evt| state.settings.write().history_ignore_regex = evt.value(),
                                 }
                             }
@@ -755,12 +779,19 @@ pub fn SettingsView() -> Element {
                                         class: "vlc-btn-danger",
                                         r#type: "button",
                                         onclick: move |_| {
+                                            if state.settings.read().confirm_dialogs && !(confirm_clear_history)() {
+                                                confirm_clear_history.set(true);
+                                                return;
+                                            }
+                                            confirm_clear_history.set(false);
                                             for item in state.library.write().iter_mut() {
                                                 item.resume_pct = 0.0;
+                                                item.watched = false;
                                             }
                                             history_cleared_msg.set(true);
+                                            state.show_osd("Privacy", "Playback history cleared");
                                         },
-                                        "Clear history now"
+                                        if (confirm_clear_history)() { "Confirm Clear?" } else { "Clear history now" }
                                     }
                                     if (history_cleared_msg)() {
                                         span { class: "vlc-muted-inline", "Cleared." }
@@ -811,6 +842,29 @@ pub fn SettingsView() -> Element {
                     SettingsCategory::Controls => rsx! {
                         section { class: "vlc-set-group",
                             h3 { class: "vlc-set-group-title", "Mouse & Wheel" }
+
+                            div { class: "vlc-set-row",
+                                SettingLabel {
+                                    id: "ctrl-seek-step",
+                                    title: "Arrow-key seek step",
+                                    info: "Seconds jumped when pressing Left or Right arrow keys during playback.",
+                                    active_info,
+                                }
+                                div { class: "vlc-seg-group",
+                                    for step_s in [5u32, 10, 15, 30] {
+                                        button {
+                                            key: "seek-step-{step_s}",
+                                            class: if cfg.seek_step_secs == step_s { "vlc-seg-btn vlc-seg-btn-active" } else { "vlc-seg-btn" },
+                                            r#type: "button",
+                                            onclick: move |_| {
+                                                state.settings.write().seek_step_secs = step_s;
+                                                state.show_osd("Seek Step", format!("±{step_s}s"));
+                                            },
+                                            "{step_s}s"
+                                        }
+                                    }
+                                }
+                            }
 
                             div { class: "vlc-set-row",
                                 SettingLabel {
@@ -929,21 +983,26 @@ pub fn SettingsView() -> Element {
                         section { class: "vlc-set-group",
                             h3 { class: "vlc-set-group-title", "Per-Show Folder Presets" }
                             p { class: "vlc-set-hint", "Automatically restores subtitle delay, audio track, and speed for every episode in the same folder." }
-                            for (idx, preset) in state.show_presets.read().clone().into_iter().enumerate() {
-                                div { key: "sp-{idx}-{preset.folder}", class: "vlc-preset-card",
-                                    div {
-                                        div { class: "vlc-preset-name", "{preset.folder}" }
-                                        div { class: "vlc-preset-meta vlc-mono",
-                                            "Sub: {preset.subtitle_track} ({preset.subtitle_delay_ms:+}ms, {preset.subtitle_font_px}px) · Audio: {preset.audio_track} · {preset.playback_speed:.2}x"
+                            for preset in state.show_presets.read().clone() {
+                                {
+                                    let folder_key = preset.folder.clone();
+                                    rsx! {
+                                        div { key: "sp-{preset.folder}", class: "vlc-preset-card",
+                                            div {
+                                                div { class: "vlc-preset-name", "{preset.folder}" }
+                                                div { class: "vlc-preset-meta vlc-mono",
+                                                    "Sub: {preset.subtitle_track} ({preset.subtitle_delay_ms:+}ms, {preset.subtitle_font_px}px) · Audio: {preset.audio_track} ({preset.audio_delay_ms:+}ms) · {preset.playback_speed:.2}x"
+                                                }
+                                            }
+                                            button {
+                                                class: "vlc-chip-btn",
+                                                r#type: "button",
+                                                onclick: move |_| {
+                                                    state.show_presets.write().retain(|p| p.folder != folder_key);
+                                                },
+                                                "Remove"
+                                            }
                                         }
-                                    }
-                                    button {
-                                        class: "vlc-chip-btn",
-                                        r#type: "button",
-                                        onclick: move |_| {
-                                            state.show_presets.write().remove(idx);
-                                        },
-                                        "Remove"
                                     }
                                 }
                             }
@@ -955,7 +1014,7 @@ pub fn SettingsView() -> Element {
                                     let p = crate::state::ShowPreset {
                                         folder: folder.clone(),
                                         subtitle_delay_ms: (state.subtitle_delay_ms)(),
-                                        audio_delay_ms: 0,
+                                        audio_delay_ms: (state.audio_delay_ms)(),
                                         subtitle_font_px: (state.subtitle_font_px)(),
                                         subtitle_track: (state.subtitle_track)(),
                                         audio_track: (state.audio_track)(),
@@ -1010,7 +1069,12 @@ pub fn SettingsView() -> Element {
                                             key: "ar-{ratio.as_attr()}",
                                             class: if active_aspect == ratio { "vlc-seg-btn vlc-seg-btn-active" } else { "vlc-seg-btn" },
                                             r#type: "button",
-                                            onclick: move |_| state.aspect_mode.set(ratio),
+                                            onclick: move |_| {
+                                                state.aspect_mode.set(ratio);
+                                                if let Some(eng) = engine {
+                                                    eng.set_aspect(to_engine_aspect(ratio));
+                                                }
+                                            },
                                             "{ratio.label()}"
                                         }
                                     }
@@ -1093,9 +1157,62 @@ pub fn SettingsView() -> Element {
                                             key: "cap-{cap}",
                                             class: if cfg.max_volume_pct == cap { "vlc-seg-btn vlc-seg-btn-active" } else { "vlc-seg-btn" },
                                             r#type: "button",
-                                            onclick: move |_| state.settings.write().max_volume_pct = cap,
+                                            onclick: move |_| {
+                                                state.settings.write().max_volume_pct = cap;
+                                                let cur_vol = (state.volume_pct)();
+                                                if cur_vol > f64::from(cap) {
+                                                    set_volume_with_engine(state, engine, f64::from(cap));
+                                                }
+                                            },
                                             "{cap}%"
                                         }
+                                    }
+                                }
+                            }
+
+                            div { class: "vlc-set-row",
+                                SettingLabel {
+                                    id: "aud-delay",
+                                    title: "Audio synchronization delay",
+                                    info: "Shifts audio timing in 50ms steps to fix Bluetooth or lip-sync drift.",
+                                    active_info,
+                                }
+                                div { class: "vlc-set-control",
+                                    button {
+                                        class: "vlc-seg-btn",
+                                        r#type: "button",
+                                        onclick: move |_| {
+                                            let next = ((state.audio_delay_ms)() - 50).clamp(-2000, 2000);
+                                            state.audio_delay_ms.set(next);
+                                            if let Some(eng) = engine {
+                                                eng.set_audio_delay_ms(next);
+                                            }
+                                        },
+                                        "-50 ms"
+                                    }
+                                    span { class: "vlc-bidi-ltr vlc-mono", style: "padding: 0 8px;", "{(state.audio_delay_ms)():+} ms" }
+                                    button {
+                                        class: "vlc-seg-btn",
+                                        r#type: "button",
+                                        onclick: move |_| {
+                                            let next = ((state.audio_delay_ms)() + 50).clamp(-2000, 2000);
+                                            state.audio_delay_ms.set(next);
+                                            if let Some(eng) = engine {
+                                                eng.set_audio_delay_ms(next);
+                                            }
+                                        },
+                                        "+50 ms"
+                                    }
+                                    button {
+                                        class: "vlc-seg-btn",
+                                        r#type: "button",
+                                        onclick: move |_| {
+                                            state.audio_delay_ms.set(0);
+                                            if let Some(eng) = engine {
+                                                eng.set_audio_delay_ms(0);
+                                            }
+                                        },
+                                        "Reset"
                                     }
                                 }
                             }
@@ -1272,19 +1389,24 @@ pub fn SettingsView() -> Element {
                             }
 
                             div { class: "vlc-folder-list",
-                                for (idx, folder) in cfg.watched_folders.iter().cloned().enumerate() {
-                                    div { key: "wf-{idx}-{folder}", class: "vlc-watched-folder-row",
-                                        span { class: "vlc-watched-folder-path",
-                                            Folder { size: "13px" }
-                                            span { class: "vlc-mono", "{folder}" }
-                                        }
-                                        button {
-                                            class: "vlc-chip-btn",
-                                            r#type: "button",
-                                            onclick: move |_| {
-                                                state.settings.write().watched_folders.remove(idx);
-                                            },
-                                            "Remove"
+                                for folder in cfg.watched_folders.iter().cloned() {
+                                    {
+                                        let folder_key = folder.clone();
+                                        rsx! {
+                                            div { key: "wf-{folder}", class: "vlc-watched-folder-row",
+                                                span { class: "vlc-watched-folder-path",
+                                                    Folder { size: "13px" }
+                                                    span { class: "vlc-mono", "{folder}" }
+                                                }
+                                                button {
+                                                    class: "vlc-chip-btn",
+                                                    r#type: "button",
+                                                    onclick: move |_| {
+                                                        state.settings.write().watched_folders.retain(|f| f != &folder_key);
+                                                    },
+                                                    "Remove"
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1294,6 +1416,8 @@ pub fn SettingsView() -> Element {
                                         r#type: "text",
                                         placeholder: "Add folder path (e.g. ~/Movies/4K)",
                                         value: "{new_folder_input}",
+                                        onfocus: move |_| state.input_focused.set(true),
+                                        onblur: move |_| state.input_focused.set(false),
                                         oninput: move |evt| new_folder_input.set(evt.value()),
                                     }
                                     button {
@@ -1302,7 +1426,10 @@ pub fn SettingsView() -> Element {
                                         onclick: move |_| {
                                             let val = (new_folder_input)().trim().to_string();
                                             if !val.is_empty() {
-                                                state.settings.write().watched_folders.push(val);
+                                                let mut folders = state.settings.write();
+                                                if !folders.watched_folders.iter().any(|f| f == &val) {
+                                                    folders.watched_folders.push(val);
+                                                }
                                                 new_folder_input.set(String::new());
                                             }
                                         },
@@ -1482,6 +1609,8 @@ pub fn SettingsView() -> Element {
                                     class: "vlc-set-text-input vlc-mono",
                                     r#type: "text",
                                     value: "{cfg.record_dir}",
+                                    onfocus: move |_| state.input_focused.set(true),
+                                    onblur: move |_| state.input_focused.set(false),
                                     oninput: move |evt| state.settings.write().record_dir = evt.value(),
                                 }
                             }
