@@ -1278,9 +1278,11 @@ pub fn resolve_desktop_direct_stream_with_bin(
         }
     }
 
-    let mut last_err = String::from("yt-dlp not found");
-    for bin in candidates {
-        let mut cmd = std::process::Command::new(&bin);
+    let run_ytdlp = |bin: &std::path::Path,
+                     include_js_runtimes: bool,
+                     youtube_fallback: bool|
+     -> std::io::Result<std::process::Output> {
+        let mut cmd = std::process::Command::new(bin);
         cmd.args([
             "--no-playlist",
             "--no-warnings",
@@ -1289,6 +1291,18 @@ pub fn resolve_desktop_direct_stream_with_bin(
             "15",
             "--extractor-retries",
             "2",
+        ]);
+        if include_js_runtimes {
+            cmd.args(dioxus_blitzplay::downloader::ytdlp_js_runtime_args(Some(bin)));
+        }
+        if youtube_fallback && is_youtube_url(uri) {
+            cmd.args([
+                "--no-cache-dir",
+                "--extractor-args",
+                dioxus_blitzplay::downloader::YOUTUBE_FALLBACK_EXTRACTOR_ARGS,
+            ]);
+        }
+        cmd.args([
             "-f",
             yt_dlp_format_for_quality(quality_preset),
             "--print",
@@ -1307,7 +1321,28 @@ pub fn resolve_desktop_direct_stream_with_bin(
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
-        let output = cmd.output();
+        cmd.output()
+    };
+
+    let mut last_err = String::from("yt-dlp not found");
+    for bin in candidates {
+        let mut output = run_ytdlp(&bin, true, false);
+        if let Ok(ref out) = output {
+            if !out.status.success() {
+                let stderr_lower = String::from_utf8_lossy(&out.stderr).to_ascii_lowercase();
+                if stderr_lower.contains("no such option") && stderr_lower.contains("--js-runtimes")
+                {
+                    output = run_ytdlp(&bin, false, false);
+                } else if is_youtube_url(uri)
+                    && (stderr_lower.contains("http error 403")
+                        || stderr_lower.contains("403: forbidden")
+                        || stderr_lower.contains("no supported javascript runtime")
+                        || stderr_lower.contains("forcing sabr"))
+                {
+                    output = run_ytdlp(&bin, true, true);
+                }
+            }
+        }
 
         match output {
             Ok(out) if out.status.success() => {
@@ -1362,20 +1397,25 @@ pub fn resolve_desktop_direct_stream_with_bin(
     Err(last_err)
 }
 
-/// Auto-provisions `yt-dlp` via `blitzplay-dl` (when enabled) and resolves a YouTube/Vimeo/Twitch
-/// URL into a direct playable stream URL without blocking the UI thread.
+/// Auto-provisions `yt-dlp` and a lightweight JS runtime (QuickJS-NG ~2 MB when needed)
+/// via `blitzplay-dl` without blocking the UI thread.
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn ensure_ytdlp_for_playback() -> Option<std::path::PathBuf> {
-    if let Ok(existing) = dioxus_blitzplay::downloader::resolve_ytdlp_binary() {
-        return Some(existing);
-    }
-    #[cfg(feature = "auto-provision")]
+    let mut bin = dioxus_blitzplay::downloader::resolve_ytdlp_binary().ok();
+    #[cfg(any(feature = "auto-provision", feature = "desktop"))]
     {
-        if let Ok(provisioned) = dioxus_blitzplay::downloader::ensure_ytdlp_binary().await {
-            return Some(provisioned);
+        if bin.is_none() {
+            bin = dioxus_blitzplay::downloader::ensure_ytdlp_binary()
+                .await
+                .ok();
+        }
+        if let Some(ref b) = bin {
+            let _ = dioxus_blitzplay::downloader::ensure_js_runtime(Some(b)).await;
         }
     }
-    None
+    #[cfg(not(any(feature = "auto-provision", feature = "desktop")))]
+    let _ = &mut bin;
+    bin
 }
 
 #[allow(dead_code)]
