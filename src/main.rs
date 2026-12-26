@@ -178,11 +178,19 @@ fn AppShell() -> Element {
             let was_ended = prev_status() == PlaybackStatus::Ended;
             match eng_state.status {
                 PlaybackStatus::Playing => {
+                    if (state.stream_loading_status)().is_some() {
+                        state.stream_loading_status.set(None);
+                    }
                     if !(state.is_playing)() {
                         state.is_playing.set(true);
                     }
                 }
                 PlaybackStatus::Paused | PlaybackStatus::Idle | PlaybackStatus::Error => {
+                    if eng_state.status != PlaybackStatus::Idle
+                        && (state.stream_loading_status)().is_some()
+                    {
+                        state.stream_loading_status.set(None);
+                    }
                     if (state.is_playing)() {
                         state.is_playing.set(false);
                     }
@@ -530,6 +538,12 @@ fn AppShell() -> Element {
                 } else if mods.alt() && key == Key::Named(NamedKey::ArrowRight) && state.can_go_forward() {
                     evt.prevent_default();
                     state.go_forward();
+                } else if ctrl_or_meta && !(state.input_focused)() && key == Key::Named(NamedKey::ArrowRight) {
+                    evt.prevent_default();
+                    crate::state::seek_relative_with_engine(state, Some(engine), 30.0);
+                } else if ctrl_or_meta && !(state.input_focused)() && key == Key::Named(NamedKey::ArrowLeft) {
+                    evt.prevent_default();
+                    crate::state::seek_relative_with_engine(state, Some(engine), -30.0);
                 } else if ctrl_or_meta && mods.shift() && matches!(key, Key::Character(ref c) if c.eq_ignore_ascii_case("b")) {
                     evt.prevent_default();
                     state.perf_hud_open.toggle();
@@ -691,20 +705,29 @@ fn AppShell() -> Element {
                         }
                         Key::Named(NamedKey::ArrowRight) => {
                             evt.prevent_default();
-                            let step = state.settings.read().seek_step_secs.max(1);
-                            let dur = f64::from(state.current_item().duration_secs.max(1));
-                            let target = ((state.position_secs)() + f64::from(step)).min(dur);
-                            state.seek(target);
-                            engine.seek(target);
-                            state.show_osd("→", format!("+{step}s"));
+                            let step = if mods.shift() {
+                                10.0
+                            } else {
+                                f64::from(state.settings.read().seek_step_secs.max(1))
+                            };
+                            crate::state::seek_relative_with_engine(state, Some(engine), step);
                         }
                         Key::Named(NamedKey::ArrowLeft) => {
                             evt.prevent_default();
-                            let step = state.settings.read().seek_step_secs.max(1);
-                            let target = ((state.position_secs)() - f64::from(step)).max(0.0);
-                            state.seek(target);
-                            engine.seek(target);
-                            state.show_osd("←", format!("-{step}s"));
+                            let step = if mods.shift() {
+                                10.0
+                            } else {
+                                f64::from(state.settings.read().seek_step_secs.max(1))
+                            };
+                            crate::state::seek_relative_with_engine(state, Some(engine), -step);
+                        }
+                        Key::Character(ref c) if c == "." => {
+                            evt.prevent_default();
+                            crate::state::seek_relative_with_engine(state, Some(engine), 0.04);
+                        }
+                        Key::Character(ref c) if c == "," => {
+                            evt.prevent_default();
+                            crate::state::seek_relative_with_engine(state, Some(engine), -0.04);
                         }
                         Key::Named(NamedKey::ArrowUp) => {
                             evt.prevent_default();
@@ -1100,5 +1123,55 @@ mod tests {
             })
             .sum();
         assert_eq!(total, 17);
+    }
+
+    #[test]
+    fn renders_back10_fwd10_seek_bar_loading_indicators_and_quality_selector() {
+        #[component]
+        fn StreamAndLoadingHarness() -> Element {
+            let mut state = use_context_provider(PlayerState::new);
+            state.library.write().push(crate::state::MediaItem {
+                id: "yt-test-1".to_string(),
+                title: "4K Test YouTube Stream".to_string(),
+                subtitle: "YouTube · Direct Stream".to_string(),
+                kind: crate::state::MediaKind::Video,
+                duration_secs: 2081,
+                resolution: "2160p".to_string(),
+                codec: "Direct Stream".to_string(),
+                artist_or_studio: "YouTube".to_string(),
+                resume_pct: 12.0,
+                watched: false,
+                source_uri: Some("https://www.youtube.com/watch?v=tpPIIWItHlk".to_string()),
+                thumbnail_url: None,
+                last_played_at: 0,
+            });
+            state.active_index.set(0);
+            state.position_secs.set(125.0);
+            state.stage_visible.set(true);
+            state
+                .stream_loading_status
+                .set(Some("Resolving stream (1080p) with yt-dlp...".to_string()));
+            rsx! {
+                div { class: "vlc-shell vlc-root", "data-theme": "dark",
+                    TopBar {}
+                    VideoStage {}
+                    PlayerBar {}
+                }
+            }
+        }
+
+        let html = dioxus_ssr::render_element(rsx! { StreamAndLoadingHarness {} });
+        assert!(html.contains(r#"data-testid="player-btn-back10""#));
+        assert!(html.contains(r#"data-testid="player-btn-fwd10""#));
+        assert!(html.contains(r#"data-testid="player-seek-bar""#));
+        assert!(html.contains(r#"data-testid="player-seek-input""#));
+        assert!(html.contains(r#"data-testid="player-bar-loading-pill""#));
+        assert!(html.contains(r#"data-testid="topbar-loading-badge""#));
+        assert!(html.contains(r#"data-testid="player-bar-quality-btn""#));
+        assert!(html.contains(r#"data-testid="stage-quality-selector""#));
+        assert!(html.contains(r#"data-testid="quality-pill-2160p""#));
+        assert!(html.contains(r#"data-testid="quality-pill-1080p""#));
+        assert!(html.contains(r#"data-testid="quality-pill-Audio""#));
+        let _ = std::fs::write("/tmp/blitzplay_ssr_harness.html", &html);
     }
 }
