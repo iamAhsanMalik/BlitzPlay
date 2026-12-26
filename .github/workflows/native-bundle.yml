@@ -2,45 +2,90 @@ name: Native Bundle (Blitz)
 
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: "Target OS / platform to build"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - desktop
+          - windows
+          - macos
+          - linux
+          - web
+          - android
+          - ios
+      with_mpv:
+        description: "Bundle real libmpv playback engine on desktop (Windows/macOS/Linux)"
+        required: true
+        default: true
+        type: boolean
+      publish_release:
+        description: "Also publish built installers to a GitHub Pre-Release"
+        required: true
+        default: false
+        type: boolean
   push:
     tags:
       - "v*"
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  bundle:
-    permissions:
-      contents: read
+  desktop:
+    name: Desktop (${{ matrix.name }})
+    if: >-
+      github.event_name == 'push' ||
+      inputs.platform == 'all' ||
+      inputs.platform == 'desktop' ||
+      inputs.platform == 'windows' ||
+      inputs.platform == 'macos' ||
+      inputs.platform == 'linux'
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: windows-nsis-msi
+            key: windows
             os: windows-latest
             platform: --windows
             package_types: "nsis msi"
           - name: macos-dmg
+            key: macos
             os: macos-latest
             platform: --macos
             package_types: "dmg"
           - name: linux-appimage-deb
+            key: linux
             os: ubuntu-latest
             platform: --linux
             package_types: "appimage deb"
 
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Check target filter
+        id: filter
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "push" || "${{ inputs.platform }}" == "all" || "${{ inputs.platform }}" == "desktop" || "${{ inputs.platform }}" == "${{ matrix.key }}" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.filter.outputs.run == 'true'
+        uses: actions/checkout@v4
 
       - name: Install Linux native/Blitz system dependencies
-        if: runner.os == 'Linux'
+        if: steps.filter.outputs.run == 'true' && runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -52,18 +97,68 @@ jobs:
             libxi-dev libxrandr-dev libvulkan-dev libfontconfig1-dev \
             libssl-dev pkg-config fuse libfuse2
 
-      - uses: DioxusLabs/dioxus-ci/actions/setup-dioxus@v0.1.0
+      - name: Install Linux libmpv
+        if: steps.filter.outputs.run == 'true' && runner.os == 'Linux' && (github.event_name == 'push' || inputs.with_mpv)
+        run: |
+          sudo apt-get install -y --no-install-recommends libmpv-dev libmpv2 || \
+          sudo apt-get install -y --no-install-recommends libmpv-dev libmpv1
+
+      - name: Install macOS libmpv
+        if: steps.filter.outputs.run == 'true' && runner.os == 'macOS' && (github.event_name == 'push' || inputs.with_mpv)
+        run: |
+          brew install mpv
+          echo "MPV_LIB_DIR=$(brew --prefix)/lib" >> "$GITHUB_ENV"
+
+      - name: Setup MSVC dev environment (Windows)
+        if: steps.filter.outputs.run == 'true' && runner.os == 'Windows' && (github.event_name == 'push' || inputs.with_mpv)
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Download & prepare Windows libmpv (mpv.lib + libmpv-2.dll)
+        if: steps.filter.outputs.run == 'true' && runner.os == 'Windows' && (github.event_name == 'push' || inputs.with_mpv)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $headers = @{ "User-Agent" = "BlitzPlay-CI"; "Accept" = "application/vnd.github+json" }
+          if ($env:GH_TOKEN) { $headers["Authorization"] = "Bearer $env:GH_TOKEN" }
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" -Headers $headers
+          $asset = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-\d{8}.*\.7z$' -and $_.name -notmatch 'v3' } | Select-Object -First 1
+          if (-not $asset) {
+            $asset = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64.*\.7z$' } | Select-Object -First 1
+          }
+          if (-not $asset) { throw "Could not find mpv-dev-x86_64 asset in shinchiro/mpv-winbuild-cmake" }
+          Write-Host "Downloading $($asset.name)..."
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "mpv-dev.7z"
+          New-Item -ItemType Directory -Force -Path "mpv-dev" | Out-Null
+          7z x "mpv-dev.7z" -o"mpv-dev" -y | Out-Null
+          $defFile = Get-ChildItem -Path "mpv-dev" -Recurse -Filter "mpv.def" | Select-Object -First 1
+          $dllFile = Get-ChildItem -Path "mpv-dev" -Recurse -Filter "libmpv-2.dll" | Select-Object -First 1
+          if (-not $defFile -or -not $dllFile) { throw "mpv.def or libmpv-2.dll not found in extracted archive" }
+          $mpvDir = (Resolve-Path "mpv-dev").Path
+          lib.exe /def:$($defFile.FullName) /out:"$mpvDir\mpv.lib" /machine:x64
+          Copy-Item -Path $dllFile.FullName -Destination "libmpv-2.dll" -Force
+          # Inject libmpv-2.dll into [bundle] resources so NSIS and MSI installers bundle it next to blitzplay.exe
+          $toml = Get-Content -Raw "Dioxus.toml"
+          $toml = $toml -replace '\[bundle\]\r?\n', "[bundle]`nresources = [`"libmpv-2.dll`"]`n"
+          Set-Content -Path "Dioxus.toml" -Value $toml -NoNewline
+          "MPV_LIB_DIR=$mpvDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - if: steps.filter.outputs.run == 'true'
+        uses: DioxusLabs/dioxus-ci/actions/setup-dioxus@v0.1.0
         with:
           toolchain: 1.98.1
           cache: "false"
 
-      - uses: Swatinem/rust-cache@v2.9.3
+      - if: steps.filter.outputs.run == 'true'
+        uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: blitz-native-${{ runner.os }}
           cache-all-crates: "true"
           cache-on-failure: "true"
 
       - name: Cache dioxus-cli
+        if: steps.filter.outputs.run == 'true'
         id: cache-dx
         uses: actions/cache@v4
         with:
@@ -72,29 +167,195 @@ jobs:
             ~/.cargo/bin/dx.exe
           key: ${{ runner.os }}-dx-cli-0.8.0-alpha.4-v1
 
-      - if: steps.cache-dx.outputs.cache-hit != 'true'
+      - if: steps.filter.outputs.run == 'true' && steps.cache-dx.outputs.cache-hit != 'true'
         uses: DioxusLabs/dioxus-ci/actions/install-dioxus-cli@v0.1.0
         with:
           version: 0.8.0-alpha.4
 
       - name: Bundle Blitz Native App
+        if: steps.filter.outputs.run == 'true'
         shell: bash
         env:
           DX_PLATFORM: ${{ matrix.platform }}
           DX_PACKAGE_TYPES: ${{ matrix.package_types }}
+          WITH_MPV: ${{ github.event_name == 'push' || inputs.with_mpv }}
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           set -euo pipefail
+          features="native"
+          if [[ "$WITH_MPV" == "true" ]]; then
+            features="native,mpv-native"
+            if [[ -n "${MPV_LIB_DIR:-}" ]]; then
+              export RUSTFLAGS="${RUSTFLAGS:-} -L native=${MPV_LIB_DIR}"
+            fi
+          fi
           pkg_args=()
           for pkg in $DX_PACKAGE_TYPES; do
             pkg_args+=(--package-types "$pkg")
           done
-          dx bundle "$DX_PLATFORM" --renderer native --features native --profile production "${pkg_args[@]}" --out-dir dist/native
+          dx bundle "$DX_PLATFORM" --renderer native --features "$features" --profile production "${pkg_args[@]}" --out-dir dist/native
+
+      - name: Create Windows Portable ZIP (blitzplay.exe + libmpv-2.dll)
+        if: steps.filter.outputs.run == 'true' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path "dist/native" -Recurse -Filter "blitzplay.exe" | Select-Object -First 1
+          if ($exe) {
+            $portableDir = "dist/portable-stage"
+            New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
+            Copy-Item -Path $exe.FullName -Destination "$portableDir\blitzplay.exe" -Force
+            if (Test-Path "libmpv-2.dll") {
+              Copy-Item -Path "libmpv-2.dll" -Destination "$portableDir\libmpv-2.dll" -Force
+            }
+            Compress-Archive -Path "$portableDir\*" -DestinationPath "dist/native/blitzplay-windows-x64-portable.zip" -Force
+          }
 
       - name: Upload Native Bundle Artifact
+        if: steps.filter.outputs.run == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: blitzplay-blitz-${{ matrix.name }}
+          name: blitzplay-${{ matrix.name }}
           path: dist/native/**
           if-no-files-found: error
           retention-days: 14
+
+  web:
+    name: Web (WASM)
+    if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'web'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          targets: x86_64-unknown-linux-gnu,wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: dx-web-release
+          cache-all-crates: "true"
+          cache-on-failure: "true"
+      - name: Cache dioxus-cli
+        id: cache-dx
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/dx
+          key: Linux-dx-cli-0.8.0-alpha.4-v1
+      - if: steps.cache-dx.outputs.cache-hit != 'true'
+        uses: DioxusLabs/dioxus-ci/actions/install-dioxus-cli@v0.1.0
+        with:
+          version: 0.8.0-alpha.4
+      - name: Bundle Web App
+        run: dx bundle --platform web --release --features web --out-dir dist/web
+      - name: Upload Web Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: blitzplay-web-wasm
+          path: dist/web/**
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    name: Android (APK)
+    if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'android'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: blitz-android
+          cache-all-crates: "true"
+          cache-on-failure: "true"
+      - name: Cache dioxus-cli
+        id: cache-dx
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/dx
+          key: Linux-dx-cli-0.8.0-alpha.4-v1
+      - if: steps.cache-dx.outputs.cache-hit != 'true'
+        uses: DioxusLabs/dioxus-ci/actions/install-dioxus-cli@v0.1.0
+        with:
+          version: 0.8.0-alpha.4
+      - name: Configure Android NDK environment
+        run: |
+          if [[ -z "${ANDROID_NDK_HOME:-}" && -d "${ANDROID_HOME}/ndk" ]]; then
+            NDK_DIR=$(ls -1d "${ANDROID_HOME}/ndk/"* | sort -V | tail -n 1)
+            echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
+          fi
+      - name: Bundle Android APK (Blitz Native)
+        run: dx bundle --platform android --renderer native --features native --release --out-dir dist/android
+      - name: Upload Android Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: blitzplay-android-apk
+          path: dist/android/**
+          if-no-files-found: error
+          retention-days: 14
+
+  ios:
+    name: iOS (Simulator .app)
+    if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'ios'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          targets: aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: blitz-ios-sim
+          cache-all-crates: "true"
+          cache-on-failure: "true"
+      - name: Cache dioxus-cli
+        id: cache-dx
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/dx
+          key: macOS-dx-cli-0.8.0-alpha.4-v1
+      - if: steps.cache-dx.outputs.cache-hit != 'true'
+        uses: DioxusLabs/dioxus-ci/actions/install-dioxus-cli@v0.1.0
+        with:
+          version: 0.8.0-alpha.4
+      - name: Bundle iOS Simulator App (Blitz Native)
+        run: dx bundle --platform ios --renderer native --features native --release --out-dir dist/ios
+      - name: Upload iOS Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: blitzplay-ios-sim
+          path: dist/ios/**
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    needs: [desktop, web, android, ios]
+    if: always() && (startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+
+      - name: Collect installers into flat folder
+        run: |
+          mkdir -p release-files
+          find release-artifacts -type f \( \
+            -name "*.exe" -o -name "*.msi" -o -name "*.zip" -o \
+            -name "*.dmg" -o -name "*.AppImage" -o -name "*.deb" -o \
+            -name "*.apk" -o -name "*.aab" \
+          \) -exec cp -v {} release-files/ \;
+          ls -la release-files/
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('dev-build-{0}', github.run_number) }}
+          name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('BlitzPlay Dev Build #{0}', github.run_number) }}
+          prerelease: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+          generate_release_notes: true
+          files: release-files/*
