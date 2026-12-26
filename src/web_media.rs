@@ -1198,16 +1198,44 @@ pub fn build_desktop_download_request(
     }
 }
 
+/// PotPlayer-style stream quality presets `(id, short_label)`.
+pub const STREAM_QUALITY_PRESETS: &[(&str, &str)] = &[
+    ("Auto", "Auto"),
+    ("2160p", "4K"),
+    ("1440p", "1440p"),
+    ("1080p", "1080p"),
+    ("720p", "720p"),
+    ("480p", "480p"),
+    ("360p", "360p"),
+    ("Audio", "Audio"),
+];
+
+/// Maps a BlitzPlay stream quality preset to a yt-dlp `-f` format selector string.
+#[allow(dead_code)]
+pub fn yt_dlp_format_for_quality(quality: &str) -> &'static str {
+    match quality {
+        "2160p" => "bestvideo[height<=2160]+bestaudio/best[height<=2160]/best",
+        "1440p" => "bestvideo[height<=1440]+bestaudio/best[height<=1440]/best",
+        "1080p" => "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
+        "720p" => "bestvideo[height<=720]+bestaudio/best[height<=720]/best",
+        "480p" => "bestvideo[height<=480]+bestaudio/best[height<=480]/best",
+        "360p" => "bestvideo[height<=360]+bestaudio/best[height<=360]/best",
+        "Audio" => "bestaudio/best",
+        _ => "bestvideo[height<=2160]+bestaudio/best[height<=2160]/best",
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(dead_code)]
 pub fn resolve_desktop_direct_stream(uri: &str) -> Result<ResolvedDesktopStream, String> {
-    resolve_desktop_direct_stream_with_bin(uri, None)
+    resolve_desktop_direct_stream_with_bin(uri, None, "Auto")
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn resolve_desktop_direct_stream_with_bin(
     uri: &str,
     preferred_bin: Option<std::path::PathBuf>,
+    quality_preset: &str,
 ) -> Result<ResolvedDesktopStream, String> {
     let mut candidates: Vec<std::path::PathBuf> = Vec::new();
     if let Some(bin) = preferred_bin {
@@ -1258,11 +1286,11 @@ pub fn resolve_desktop_direct_stream_with_bin(
             "--no-warnings",
             "--no-check-certificates",
             "--socket-timeout",
-            "10",
+            "15",
             "--extractor-retries",
-            "1",
+            "2",
             "-f",
-            "bestvideo[height<=4320]+bestaudio/best[height<=4320]/best",
+            yt_dlp_format_for_quality(quality_preset),
             "--print",
             "%(title)s",
             "--print",
@@ -1395,6 +1423,21 @@ mod tests {
     }
 
     #[test]
+    fn stream_quality_presets_map_to_valid_ytdlp_selectors() {
+        assert_eq!(
+            yt_dlp_format_for_quality("1080p"),
+            "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best"
+        );
+        assert_eq!(
+            yt_dlp_format_for_quality("720p"),
+            "bestvideo[height<=720]+bestaudio/best[height<=720]/best"
+        );
+        assert_eq!(yt_dlp_format_for_quality("Audio"), "bestaudio/best");
+        assert!(yt_dlp_format_for_quality("Auto").contains("bestvideo[height<=2160]"));
+        assert!(STREAM_QUALITY_PRESETS.iter().any(|(id, _)| *id == "1080p"));
+    }
+
+    #[test]
     fn json_helpers_parse_youtube_telemetry_and_oembed() {
         let delivery = r#"{"event":"infoDelivery","info":{"currentTime":42.75,"duration":1631,"playerState":1}}"#;
         assert_eq!(extract_json_f64(delivery, "currentTime"), Some(42.75));
@@ -1412,6 +1455,80 @@ mod tests {
 #[cfg(test)]
 mod desktop_edl_tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn cli_e2e_resolves_all_potplayer_quality_presets_and_edl_roundtrip() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("blitzplay_wm_audit_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+
+        let mock_ytdlp = dir.join("mock_ytdlp_stream.sh");
+        let script = r#"#!/bin/sh
+FMT=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-f" ]; then
+    FMT="$2"
+    shift 2
+  else
+    shift 1
+  fi
+done
+case "$FMT" in
+  bestaudio*)
+    echo "Mock YouTube Track"
+    echo "245"
+    echo "NA"
+    echo "https://cdn.example.com/audio_only.m4a?fmt=audio"
+    ;;
+  *)
+    echo "Mock YouTube 4K Video"
+    echo "2081"
+    echo "2160"
+    echo "https://cdn.example.com/video.mp4?fmt=video&tag=1"
+    echo "https://cdn.example.com/audio.m4a?fmt=audio&tag=2"
+    ;;
+esac
+"#;
+        std::fs::write(&mock_ytdlp, script).expect("write mock stream script");
+        let mut perms = std::fs::metadata(&mock_ytdlp).expect("stat").permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&mock_ytdlp, perms).expect("chmod +x");
+
+        for (preset, _) in STREAM_QUALITY_PRESETS {
+            let resolved = resolve_desktop_direct_stream_with_bin(
+                "https://www.youtube.com/watch?v=abc12345678",
+                Some(mock_ytdlp.clone()),
+                preset,
+            )
+            .unwrap_or_else(|e| panic!("preset {preset} failed to resolve: {e}"));
+
+            if *preset == "Audio" {
+                assert!(
+                    resolved
+                        .direct_url
+                        .starts_with("https://cdn.example.com/audio_only.m4a"),
+                    "Audio preset should resolve single audio URL, got {}",
+                    resolved.direct_url
+                );
+                assert_eq!(resolved.duration_secs, Some(245));
+                assert_eq!(resolved.title.as_deref(), Some("Mock YouTube Track"));
+            } else {
+                assert!(
+                    resolved.direct_url.starts_with("edl://"),
+                    "Video+Audio preset {preset} must build edl:// URI, got {}",
+                    resolved.direct_url
+                );
+                assert_eq!(resolved.duration_secs, Some(2081));
+                assert_eq!(resolved.title.as_deref(), Some("Mock YouTube 4K Video"));
+                assert_eq!(resolved.resolution.as_deref(), Some("4K"));
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn builds_length_prefixed_mpv_edl_for_adaptive_8k_streams() {

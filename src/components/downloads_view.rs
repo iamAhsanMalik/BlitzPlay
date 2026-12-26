@@ -917,7 +917,26 @@ pub fn DownloadsView() -> Element {
                                 | EngineDownloadStatus::Downloading
                                 | EngineDownloadStatus::PostProcessing
                         );
-                        let dl_size = match (task.progress.downloaded_bytes, task.progress.total_bytes) {
+                        let effective_dl = if task.progress.downloaded_bytes > 0 {
+                            task.progress.downloaded_bytes
+                        } else if is_done {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            {
+                                task.output_path
+                                    .as_deref()
+                                    .and_then(|p| std::fs::metadata(p).ok())
+                                    .map(|m| m.len())
+                                    .unwrap_or(0)
+                            }
+                            #[cfg(target_arch = "wasm32")]
+                            {
+                                0
+                            }
+                        } else {
+                            0
+                        };
+                        let dl_size = match (effective_dl, task.progress.total_bytes) {
+                            (dl, Some(tot)) if tot > 0 && is_done && dl >= tot => format_bytes(dl),
                             (dl, Some(tot)) if tot > 0 => {
                                 format!("{} / {}", format_bytes(dl), format_bytes(tot))
                             }
