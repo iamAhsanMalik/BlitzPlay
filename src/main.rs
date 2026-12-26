@@ -208,11 +208,18 @@ fn AppShell() -> Element {
         let vol = (state.volume_pct)();
         let muted = vol <= 0.1;
         let speed = (state.playback_speed)();
+        let is_yt_embed = cur
+            .source_uri
+            .as_deref()
+            .and_then(crate::web_media::web_embed_url)
+            .is_some();
         let has_web_src = cur
             .source_uri
             .as_deref()
             .is_some_and(crate::web_media::is_web_playable_uri);
-        if has_web_src {
+        if is_yt_embed {
+            crate::web_media::sync_yt_embed(is_playing, vol, muted, speed);
+        } else if has_web_src {
             let el_id = if cur.kind == crate::state::MediaKind::Audio {
                 crate::web_media::WEB_AUDIO_ELEMENT_ID
             } else {
@@ -242,8 +249,33 @@ fn AppShell() -> Element {
                     }
                 }
             }
+            let cur_item_peek = state.current_item();
+            let is_yt_embed = cur_item_peek
+                .source_uri
+                .as_deref()
+                .and_then(crate::web_media::web_embed_url)
+                .is_some();
+            if is_yt_embed {
+                crate::web_media::ping_yt_listening_if_needed();
+                if let Some((_, real_dur, _)) = crate::web_media::read_yt_telemetry() {
+                    if real_dur > 0.5 {
+                        let real_dur_u32 = real_dur.round() as u32;
+                        let idx = (state.active_index)();
+                        if state
+                            .library
+                            .read()
+                            .get(idx)
+                            .is_some_and(|m| m.duration_secs != real_dur_u32)
+                        {
+                            if let Some(m) = state.library.write().get_mut(idx) {
+                                m.duration_secs = real_dur_u32;
+                            }
+                        }
+                    }
+                }
+            }
             if (state.is_playing)() {
-                let cur_item = state.current_item();
+                let cur_item = cur_item_peek;
                 let web_el_id = cur_item
                     .source_uri
                     .as_deref()
@@ -255,8 +287,12 @@ fn AppShell() -> Element {
                             crate::web_media::WEB_VIDEO_ELEMENT_ID
                         }
                     });
-                let web_tel = web_el_id.and_then(crate::web_media::read_media_telemetry);
-                if web_el_id.is_some() && web_tel.is_none() {
+                let web_tel = if is_yt_embed {
+                    crate::web_media::read_yt_telemetry()
+                } else {
+                    web_el_id.and_then(crate::web_media::read_media_telemetry)
+                };
+                if (web_el_id.is_some() || is_yt_embed) && web_tel.is_none() {
                     continue;
                 }
                 if let Some((_, real_dur, _)) = web_tel {
@@ -286,7 +322,9 @@ fn AppShell() -> Element {
                 if let (Some(a), Some(b)) = ((state.loop_a)(), (state.loop_b)()) {
                     if next >= b {
                         next = a;
-                        if let Some(el_id) = web_el_id {
+                        if is_yt_embed {
+                            crate::web_media::seek_yt_embed(a);
+                        } else if let Some(el_id) = web_el_id {
                             crate::web_media::seek_media_element(el_id, a);
                         }
                     }
@@ -306,7 +344,9 @@ fn AppShell() -> Element {
                         match (state.repeat_mode)() {
                             RepeatMode::One => {
                                 next = 0.0;
-                                if let Some(el_id) = web_el_id {
+                                if is_yt_embed {
+                                    crate::web_media::seek_yt_embed(0.0);
+                                } else if let Some(el_id) = web_el_id {
                                     crate::web_media::seek_media_element(el_id, 0.0);
                                 }
                             }

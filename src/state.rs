@@ -1024,6 +1024,13 @@ impl PlaybackEngine for PlayerState {
         if cur
             .source_uri
             .as_deref()
+            .and_then(crate::web_media::web_embed_url)
+            .is_some()
+        {
+            crate::web_media::seek_yt_embed(target);
+        } else if cur
+            .source_uri
+            .as_deref()
             .is_some_and(crate::web_media::is_web_playable_uri)
         {
             let el_id = if cur.kind == MediaKind::Audio {
@@ -1224,6 +1231,49 @@ pub fn compute_next_index(cur: usize, total: usize, shuffle: bool, forward: bool
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn run_blocking_task<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> impl std::future::Future<Output = T> {
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::{Arc, Mutex};
+    use std::task::{Context, Poll, Waker};
+
+    struct BlockingFuture<T> {
+        shared: Arc<Mutex<(Option<T>, Option<Waker>)>>,
+    }
+
+    impl<T> Future for BlockingFuture<T> {
+        type Output = T;
+
+        fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+            let mut guard = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(val) = guard.0.take() {
+                Poll::Ready(val)
+            } else {
+                guard.1 = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        }
+    }
+
+    let shared = Arc::new(Mutex::new((None, None::<Waker>)));
+    let shared_bg = Arc::clone(&shared);
+    std::thread::spawn(move || {
+        let out = f();
+        let waker = {
+            let mut guard = shared_bg.lock().unwrap_or_else(|e| e.into_inner());
+            guard.0 = Some(out);
+            guard.1.take()
+        };
+        if let Some(w) = waker {
+            w.wake();
+        }
+    });
+    BlockingFuture { shared }
+}
+
 /// Loads and starts playing the library item at `idx` in both UI state and `PlayerContext` (`libmpv`).
 pub fn play_item_at(
     mut state: PlayerState,
@@ -1296,6 +1346,7 @@ pub fn play_item_at(
     let start_pos = seek_secs.or(auto_resume).unwrap_or(0.0).max(0.0);
     let should_play = !(start_paused && seek_secs.is_none());
 
+    crate::web_media::reset_yt_bridge();
     state.active_index.set(safe_idx);
     state.position_secs.set(start_pos);
     state.is_playing.set(should_play);
@@ -1311,6 +1362,101 @@ pub fn play_item_at(
             a_secs: None,
             b_secs: None,
         });
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(raw_uri) = item
+            .source_uri
+            .as_deref()
+            .filter(|u| crate::web_media::needs_desktop_ytdlp_resolve(u))
+            .map(str::to_string)
+        {
+            let vol = (state.volume_pct)();
+            let speed = (state.playback_speed)();
+            let sub_delay = (state.subtitle_delay_ms)();
+            let aud_delay = (state.audio_delay_ms)();
+            let aspect = (state.aspect_mode)();
+            let item_id = item.id.clone();
+            state.show_osd("yt-dlp", "Resolving direct stream...");
+            spawn(async move {
+                let resolved = run_blocking_task(move || {
+                    crate::web_media::resolve_desktop_direct_stream(&raw_uri)
+                })
+                .await;
+                if state.current_item().id != item_id {
+                    return;
+                }
+                match resolved {
+                    Ok(info) => {
+                        let mut display_title = info.title.clone();
+                        let res_label = info.resolution.clone().unwrap_or_else(|| "HD".to_string());
+                        {
+                            let mut lib = state.library.write();
+                            if let Some(entry) = lib.iter_mut().find(|m| m.id == item_id) {
+                                if let Some(ref t) = info.title {
+                                    if entry.title.is_empty()
+                                        || entry.title == "watch"
+                                        || entry.title == "YouTube Video"
+                                        || entry.title == "YouTube Live"
+                                        || entry.title == "Network Stream"
+                                    {
+                                        entry.title = t.clone();
+                                    }
+                                    display_title = Some(entry.title.clone());
+                                }
+                                if let Some(d) = info.duration_secs {
+                                    entry.duration_secs = d;
+                                }
+                                if let Some(ref r) = info.resolution {
+                                    entry.resolution = r.clone();
+                                }
+                                entry.codec = "Direct Stream".to_string();
+                            }
+                        }
+                        eng.load(dioxus_blitzplay::core::MediaSource::Url(info.direct_url));
+                        eng.set_volume(vol);
+                        if (eng.state)().muted != (vol <= 0.1) {
+                            eng.toggle_mute();
+                        }
+                        eng.set_speed(speed);
+                        eng.set_aspect(to_engine_aspect(aspect));
+                        eng.set_subtitle_delay_ms(sub_delay);
+                        eng.set_audio_delay_ms(aud_delay);
+                        if should_play {
+                            eng.play();
+                        } else {
+                            eng.pause();
+                        }
+                        if start_pos > 0.5 {
+                            eng.seek(start_pos);
+                        }
+                        let label = display_title.unwrap_or_else(|| "Stream".to_string());
+                        state.show_osd("Direct Stream", format!("{label} ({res_label})"));
+                    }
+                    Err(_) => {
+                        if let Some(src) = state.current_item().to_media_source() {
+                            eng.load(src);
+                            eng.set_volume(vol);
+                            if (eng.state)().muted != (vol <= 0.1) {
+                                eng.toggle_mute();
+                            }
+                            eng.set_speed(speed);
+                            eng.set_aspect(to_engine_aspect(aspect));
+                            eng.set_subtitle_delay_ms(sub_delay);
+                            eng.set_audio_delay_ms(aud_delay);
+                            if should_play {
+                                eng.play();
+                            } else {
+                                eng.pause();
+                            }
+                            if start_pos > 0.5 {
+                                eng.seek(start_pos);
+                            }
+                        }
+                        state.show_osd("Stream", "yt-dlp not found — using engine fallback");
+                    }
+                }
+            });
+            return;
+        }
         if let Some(src) = item.to_media_source() {
             let vol = (state.volume_pct)();
             let speed = (state.playback_speed)();

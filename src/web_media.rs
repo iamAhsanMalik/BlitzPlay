@@ -11,6 +11,64 @@ use dioxus_blitzplay::PlayerContext;
 pub const WEB_VIDEO_ELEMENT_ID: &str = "blitzplay-web-video";
 #[allow(dead_code)]
 pub const WEB_AUDIO_ELEMENT_ID: &str = "blitzplay-web-audio";
+#[allow(dead_code)]
+pub const WEB_EMBED_IFRAME_ID: &str = "blitzplay-web-embed";
+
+pub fn is_youtube_url(uri: &str) -> bool {
+    let lower = uri.trim().to_ascii_lowercase();
+    lower.contains("youtube.com") || lower.contains("youtu.be")
+}
+
+/// Minimal zero-dependency JSON numeric field extractor (used for YouTube `infoDelivery`).
+#[allow(dead_code)]
+pub fn extract_json_f64(json: &str, key: &str) -> Option<f64> {
+    let needle = format!("\"{key}\":");
+    let start = json.find(&needle)? + needle.len();
+    let rest = json[start..].trim_start();
+    let end = rest
+        .find(|c: char| !matches!(c, '0'..='9' | '.' | '-' | '+' | 'e' | 'E'))
+        .unwrap_or(rest.len());
+    if end == 0 {
+        return None;
+    }
+    rest[..end].parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// Minimal zero-dependency JSON string field extractor (used for YouTube oEmbed titles).
+#[allow(dead_code)]
+pub fn extract_json_string(json: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let after_key = json.find(&needle)? + needle.len();
+    let rest = json[after_key..].trim_start();
+    let rest = rest.strip_prefix(':')?.trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => match chars.next()? {
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                '/' => out.push('/'),
+                'n' => out.push('\n'),
+                'r' => out.push('\r'),
+                't' => out.push('\t'),
+                'u' => {
+                    let hex: String = chars.by_ref().take(4).collect();
+                    if let Ok(code) = u32::from_str_radix(&hex, 16) {
+                        if let Some(ch) = char::from_u32(code) {
+                            out.push(ch);
+                        }
+                    }
+                }
+                other => out.push(other),
+            },
+            other => out.push(other),
+        }
+    }
+    None
+}
 
 /// Returns `true` when `uri` can be played directly by an HTML5 `<video>` or `<audio>` tag
 /// (local `blob:` URLs or direct HTTP(S) media files — NOT YouTube/Vimeo/Twitch web pages).
@@ -64,8 +122,16 @@ pub fn web_embed_url(uri: &str) -> Option<String> {
             .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
             .collect();
         if clean.len() >= 6 {
+            #[cfg(target_arch = "wasm32")]
+            let origin_param = web_sys::window()
+                .and_then(|w| w.location().origin().ok())
+                .filter(|o| o.starts_with("http://") || o.starts_with("https://"))
+                .map(|o| format!("&origin={o}"))
+                .unwrap_or_default();
+            #[cfg(not(target_arch = "wasm32"))]
+            let origin_param = String::new();
             return Some(format!(
-                "https://www.youtube-nocookie.com/embed/{clean}?autoplay=1&rel=0"
+                "https://www.youtube-nocookie.com/embed/{clean}?autoplay=1&controls=0&disablekb=1&fs=0&iv_load_policy=3&modestbranding=1&rel=0&playsinline=1&enablejsapi=1{origin_param}"
             ));
         }
     }
@@ -455,6 +521,191 @@ mod imp {
         Some((cur, clean_dur, ended))
     }
 
+    #[derive(Default)]
+    struct YtTelemetry {
+        current_time: f64,
+        duration: f64,
+        player_state: i32,
+        received_any: bool,
+    }
+
+    #[derive(Default)]
+    struct YtLastSent {
+        is_playing: Option<bool>,
+        vol_int: Option<i32>,
+        muted: Option<bool>,
+        speed_x100: Option<i32>,
+    }
+
+    thread_local! {
+        static YT_LISTENER_INSTALLED: RefCell<bool> = const { RefCell::new(false) };
+        static YT_TELEMETRY: RefCell<YtTelemetry> = RefCell::new(YtTelemetry::default());
+        static YT_LAST_SENT: RefCell<YtLastSent> = RefCell::new(YtLastSent::default());
+    }
+
+    fn post_yt_raw(payload: &str) {
+        let Some(el) = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.get_element_by_id(super::WEB_EMBED_IFRAME_ID))
+        else {
+            return;
+        };
+        let Ok(iframe) = el.dyn_into::<web_sys::HtmlIFrameElement>() else {
+            return;
+        };
+        if let Some(cw) = iframe.content_window() {
+            let _ = cw.post_message(&JsValue::from_str(payload), "*");
+        }
+    }
+
+    fn send_yt_command(func: &str, args_json: &str) {
+        let payload = format!(r#"{{"event":"command","func":"{func}","args":{args_json}}}"#);
+        post_yt_raw(&payload);
+    }
+
+    pub fn reset_yt_bridge() {
+        YT_TELEMETRY.with(|cell| {
+            *cell.borrow_mut() = YtTelemetry::default();
+        });
+        YT_LAST_SENT.with(|cell| {
+            *cell.borrow_mut() = YtLastSent::default();
+        });
+    }
+
+    pub fn init_yt_bridge() {
+        let already = YT_LISTENER_INSTALLED.with(|c| {
+            let mut b = c.borrow_mut();
+            if *b {
+                true
+            } else {
+                *b = true;
+                false
+            }
+        });
+        if !already {
+            if let Some(win) = web_sys::window() {
+                let cb = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(
+                    move |evt: web_sys::MessageEvent| {
+                        let origin = evt.origin();
+                        if !origin.contains("youtube.com")
+                            && !origin.contains("youtube-nocookie.com")
+                        {
+                            return;
+                        }
+                        let Some(raw) = evt.data().as_string() else {
+                            return;
+                        };
+                        if !raw.contains("infoDelivery") && !raw.contains("initialDelivery") {
+                            return;
+                        }
+                        let ct = super::extract_json_f64(&raw, "currentTime");
+                        let dur = super::extract_json_f64(&raw, "duration");
+                        let ps = super::extract_json_f64(&raw, "playerState").map(|v| v as i32);
+                        if ct.is_some() || dur.is_some() || ps.is_some() {
+                            YT_TELEMETRY.with(|cell| {
+                                let mut t = cell.borrow_mut();
+                                if let Some(v) = ct {
+                                    t.current_time = v.max(0.0);
+                                }
+                                if let Some(v) = dur {
+                                    if v > 0.5 {
+                                        t.duration = v;
+                                    }
+                                }
+                                if let Some(v) = ps {
+                                    t.player_state = v;
+                                }
+                                t.received_any = true;
+                            });
+                        }
+                    },
+                );
+                let _ =
+                    win.add_event_listener_with_callback("message", cb.as_ref().unchecked_ref());
+                cb.forget();
+            }
+        }
+        post_yt_raw(r#"{"event":"listening","id":1,"channel":"widget"}"#);
+        send_yt_command("addEventListener", r#"["onStateChange"]"#);
+    }
+
+    pub fn ping_yt_listening_if_needed() {
+        let needs_ping = YT_TELEMETRY.with(|c| !c.borrow().received_any);
+        if needs_ping {
+            init_yt_bridge();
+        }
+    }
+
+    pub fn sync_yt_embed(is_playing: bool, volume_pct: f64, muted: bool, speed: f64) {
+        let vol_int = volume_pct.clamp(0.0, 100.0).round() as i32;
+        let clamped_speed = speed.clamp(0.25, 2.0);
+        let speed_x100 = (clamped_speed * 100.0).round() as i32;
+
+        YT_LAST_SENT.with(|cell| {
+            let mut last = cell.borrow_mut();
+            if last.is_playing != Some(is_playing) {
+                if is_playing {
+                    send_yt_command("playVideo", "[]");
+                } else {
+                    send_yt_command("pauseVideo", "[]");
+                }
+                last.is_playing = Some(is_playing);
+            }
+            if last.muted != Some(muted) {
+                if muted {
+                    send_yt_command("mute", "[]");
+                } else {
+                    send_yt_command("unMute", "[]");
+                }
+                last.muted = Some(muted);
+            }
+            if last.vol_int != Some(vol_int) {
+                send_yt_command("setVolume", &format!("[{vol_int}]"));
+                last.vol_int = Some(vol_int);
+            }
+            if last.speed_x100 != Some(speed_x100) {
+                send_yt_command("setPlaybackRate", &format!("[{clamped_speed:.2}]"));
+                last.speed_x100 = Some(speed_x100);
+            }
+        });
+    }
+
+    pub fn seek_yt_embed(position_secs: f64) {
+        let target = position_secs.max(0.0);
+        send_yt_command("seekTo", &format!("[{target:.2},true]"));
+        YT_TELEMETRY.with(|cell| {
+            cell.borrow_mut().current_time = target;
+        });
+    }
+
+    pub fn read_yt_telemetry() -> Option<(f64, f64, bool)> {
+        YT_TELEMETRY.with(|cell| {
+            let t = cell.borrow();
+            if !t.received_any {
+                return None;
+            }
+            Some((t.current_time, t.duration, t.player_state == 0))
+        })
+    }
+
+    pub async fn fetch_youtube_title(url: &str) -> Option<String> {
+        let win = web_sys::window()?;
+        let encoded = js_sys::encode_uri_component(url)
+            .as_string()
+            .unwrap_or_else(|| url.to_string());
+        let oembed_url = format!("https://www.youtube.com/oembed?url={encoded}&format=json");
+        let resp_val = JsFuture::from(win.fetch_with_str(&oembed_url)).await.ok()?;
+        let resp: Response = resp_val.dyn_into().ok()?;
+        if !resp.ok() {
+            return None;
+        }
+        let text_val = JsFuture::from(resp.text().ok()?).await.ok()?;
+        let json = text_val.as_string()?;
+        super::extract_json_string(&json, "title")
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+    }
+
     pub fn trigger_browser_download(url: &str, filename: &str) -> bool {
         let Some(win) = web_sys::window() else {
             return false;
@@ -833,6 +1084,124 @@ pub fn apply_web_spatializer(
 #[allow(dead_code)]
 pub fn apply_web_audio_delay(_element_id: &str, _delay_ms: i32) {}
 
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub fn reset_yt_bridge() {}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub fn init_yt_bridge() {}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub fn ping_yt_listening_if_needed() {}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub fn sync_yt_embed(_is_playing: bool, _volume_pct: f64, _muted: bool, _speed: f64) {}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub fn seek_yt_embed(_position_secs: f64) {}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub fn read_yt_telemetry() -> Option<(f64, f64, bool)> {
+    None
+}
+
+/// Resolved direct media stream metadata from local `yt-dlp` on Desktop (PotPlayer-style).
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug)]
+pub struct ResolvedDesktopStream {
+    pub direct_url: String,
+    pub title: Option<String>,
+    pub duration_secs: Option<u32>,
+    pub resolution: Option<String>,
+}
+
+/// Resolves a YouTube/Vimeo/Twitch URL into a direct playable stream URL, title, duration,
+/// and resolution via local `yt-dlp` so BlitzPlay Desktop plays natively with zero YouTube UI.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn resolve_desktop_direct_stream(uri: &str) -> Result<ResolvedDesktopStream, String> {
+    let mut candidates: Vec<std::path::PathBuf> = vec![std::path::PathBuf::from("yt-dlp")];
+    if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
+        let base = std::path::PathBuf::from(home)
+            .join(".blitzplay")
+            .join("bin");
+        candidates.push(base.join("yt-dlp"));
+        candidates.push(base.join("yt-dlp.exe"));
+    }
+
+    let mut last_err = String::from("yt-dlp not found");
+    for bin in candidates {
+        let output = std::process::Command::new(&bin)
+            .args([
+                "--no-playlist",
+                "--no-warnings",
+                "-f",
+                "best[ext=mp4][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]/best",
+                "--print",
+                "%(title)s",
+                "--print",
+                "%(duration)s",
+                "--print",
+                "%(height)s",
+                "--print",
+                "%(url)s",
+                uri,
+            ])
+            .output();
+
+        match output {
+            Ok(out) if out.status.success() => {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                let lines: Vec<&str> = stdout.lines().map(str::trim).collect();
+                let direct_url = lines
+                    .iter()
+                    .rev()
+                    .find(|l| l.starts_with("http://") || l.starts_with("https://"))
+                    .map(|s| (*s).to_string());
+                let Some(direct_url) = direct_url else {
+                    last_err = "yt-dlp returned no direct stream URL".to_string();
+                    continue;
+                };
+                let title = lines
+                    .first()
+                    .copied()
+                    .filter(|s| !s.is_empty() && *s != "NA")
+                    .map(str::to_string);
+                let duration_secs = lines
+                    .get(1)
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .filter(|d| d.is_finite() && *d > 0.5)
+                    .map(|d| d.round() as u32);
+                let resolution = lines
+                    .get(2)
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .filter(|h| *h > 0)
+                    .map(|h| format!("{h}p"));
+                return Ok(ResolvedDesktopStream {
+                    direct_url,
+                    title,
+                    duration_secs,
+                    resolution,
+                });
+            }
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                if !stderr.is_empty() {
+                    last_err = stderr;
+                }
+            }
+            Err(e) => {
+                last_err = e.to_string();
+            }
+        }
+    }
+    Err(last_err)
+}
+
 #[allow(dead_code)]
 pub fn is_extractor_stream_url(uri: &str) -> bool {
     let lower = uri.to_ascii_lowercase();
@@ -844,6 +1213,18 @@ pub fn is_extractor_stream_url(uri: &str) -> bool {
         || lower.contains(".mpd")
 }
 
+/// Returns `true` for extractor web pages (YouTube/Vimeo/Twitch) that need `yt-dlp` resolution
+/// on Desktop into a direct stream URL (excluding direct HLS/DASH manifests).
+#[allow(dead_code)]
+pub fn needs_desktop_ytdlp_resolve(uri: &str) -> bool {
+    let lower = uri.trim().to_ascii_lowercase();
+    (lower.contains("youtube.com")
+        || lower.contains("youtu.be")
+        || lower.contains("twitch.tv")
+        || lower.contains("vimeo.com"))
+        && !lower.contains("googlevideo.com")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -852,15 +1233,30 @@ mod tests {
     fn youtube_urls_resolve_to_embed_and_skip_raw_video_tag() {
         let yt = "https://www.youtube.com/watch?v=hFMYoItZ28A&t=10s";
         assert!(!is_web_playable_uri(yt));
-        assert_eq!(
-            web_embed_url(yt).as_deref(),
-            Some("https://www.youtube-nocookie.com/embed/hFMYoItZ28A?autoplay=1&rel=0")
-        );
-        assert_eq!(
-            web_embed_url("https://youtu.be/dQw4w9WgXcQ").as_deref(),
-            Some("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0")
-        );
+        assert!(is_youtube_url(yt));
+        assert!(needs_desktop_ytdlp_resolve(yt));
+        let embed = web_embed_url(yt).expect("youtube watch should resolve to embed");
+        assert!(embed.starts_with("https://www.youtube-nocookie.com/embed/hFMYoItZ28A?"));
+        assert!(embed.contains("controls=0"));
+        assert!(embed.contains("enablejsapi=1"));
+        let short_embed = web_embed_url("https://youtu.be/dQw4w9WgXcQ")
+            .expect("youtu.be should resolve to embed");
+        assert!(short_embed.starts_with("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?"));
         assert!(is_web_playable_uri("https://example.org/movie.mp4"));
         assert!(is_web_playable_uri("blob:https://example.org/abc-123"));
+    }
+
+    #[test]
+    fn json_helpers_parse_youtube_telemetry_and_oembed() {
+        let delivery = r#"{"event":"infoDelivery","info":{"currentTime":42.75,"duration":1631,"playerState":1}}"#;
+        assert_eq!(extract_json_f64(delivery, "currentTime"), Some(42.75));
+        assert_eq!(extract_json_f64(delivery, "duration"), Some(1631.0));
+        assert_eq!(extract_json_f64(delivery, "playerState"), Some(1.0));
+
+        let oembed = r#"{"title":"China ranks every country \"Live\"","author_name":"Demo"}"#;
+        assert_eq!(
+            extract_json_string(oembed, "title").as_deref(),
+            Some("China ranks every country \"Live\"")
+        );
     }
 }

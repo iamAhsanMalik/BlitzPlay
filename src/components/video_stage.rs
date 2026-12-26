@@ -181,14 +181,25 @@ pub fn VideoStage() -> Element {
                     }
                 },
                 if let Some(embed) = web_embed_src.clone() {
-                    iframe {
-                        key: "webembed-{embed}",
-                        class: "vlc-web-video",
-                        src: "{embed}",
-                        title: "{current.title}",
-                        allow: "autoplay; encrypted-media; fullscreen; picture-in-picture",
-                        allowfullscreen: true,
-                        style: "width: 100%; height: 100%; border: 0; display: block; background: #000;",
+                    div {
+                        class: "vlc-embed-wrap",
+                        iframe {
+                            key: "webembed-{embed}",
+                            id: "{crate::web_media::WEB_EMBED_IFRAME_ID}",
+                            class: "vlc-web-video",
+                            src: "{embed}",
+                            title: "{current.title}",
+                            allow: "autoplay; encrypted-media; fullscreen; picture-in-picture",
+                            allowfullscreen: true,
+                            onload: move |_| {
+                                crate::web_media::init_yt_bridge();
+                            },
+                            style: "width: 100%; height: 100%; border: 0; display: block; background: #000;",
+                        }
+                        div {
+                            class: "vlc-embed-shield",
+                            "data-testid": "vlc-embed-shield",
+                        }
                     }
                 } else if let Some(src) = web_video_src.clone() {
                     video {

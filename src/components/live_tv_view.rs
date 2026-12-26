@@ -12,14 +12,31 @@ struct SavedStream {
     group: String,
 }
 
+fn is_live_stream_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.contains("/live/")
+        || lower.contains(".m3u8")
+        || lower.contains(".mpd")
+        || lower.starts_with("rtsp://")
+        || lower.starts_with("rtmp://")
+}
+
 fn derive_stream_name(url: &str) -> String {
     let trimmed = url.trim().trim_end_matches('/');
+    let lower = trimmed.to_ascii_lowercase();
+    if crate::web_media::is_youtube_url(trimmed) {
+        return if lower.contains("/live/") {
+            "YouTube Live".to_string()
+        } else {
+            "YouTube Video".to_string()
+        };
+    }
     let host_or_tail = trimmed
         .rsplit('/')
         .find(|s| !s.is_empty() && !s.starts_with("http"))
         .unwrap_or(trimmed);
     let clean = host_or_tail.split('?').next().unwrap_or(host_or_tail);
-    if clean.is_empty() {
+    if clean.is_empty() || clean.eq_ignore_ascii_case("watch") {
         "Network Stream".to_string()
     } else {
         clean.to_string()
@@ -91,35 +108,71 @@ pub fn LiveTvView() -> Element {
             state.show_osd("Network", "Enter a valid stream URL first");
             return;
         }
-        let title = label
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| derive_stream_name(&trimmed));
-        let idx = {
+        let custom_label = label.filter(|s| !s.trim().is_empty());
+        let has_custom_label = custom_label.is_some();
+        let title = custom_label.unwrap_or_else(|| derive_stream_name(&trimmed));
+        let is_yt = crate::web_media::is_youtube_url(&trimmed);
+        let badge = if is_live_stream_url(&trimmed) {
+            "LIVE"
+        } else if is_yt {
+            "HD"
+        } else {
+            "STREAM"
+        };
+        let (idx, item_id) = {
             let mut lib = state.library.write();
             if let Some(existing) = lib
                 .iter()
                 .position(|i| i.source_uri.as_deref() == Some(trimmed.as_str()))
             {
-                existing
+                (existing, lib[existing].id.clone())
             } else {
                 let id = format!("stream-item-{}", lib.len() + 1);
                 lib.push(MediaItem {
-                    id,
+                    id: id.clone(),
                     title: title.clone(),
-                    subtitle: "Network Stream".to_string(),
-                    artist_or_studio: "Network".to_string(),
-                    codec: "Stream".to_string(),
+                    subtitle: if is_yt {
+                        "YouTube".to_string()
+                    } else {
+                        "Network Stream".to_string()
+                    },
+                    artist_or_studio: if is_yt {
+                        "YouTube".to_string()
+                    } else {
+                        "Network".to_string()
+                    },
+                    codec: if is_yt {
+                        "YouTube".to_string()
+                    } else {
+                        "Stream".to_string()
+                    },
                     duration_secs: 0,
                     resume_pct: 0.0,
                     watched: false,
                     kind: MediaKind::Video,
-                    resolution: "LIVE".to_string(),
+                    resolution: badge.to_string(),
                     source_uri: Some(trimmed.clone()),
                 });
-                lib.len() - 1
+                (lib.len() - 1, id)
             }
         };
         play_item_at(state, engine, idx, None);
+        #[cfg(target_arch = "wasm32")]
+        if is_yt && !has_custom_label {
+            let url_for_meta = trimmed.clone();
+            let id_for_meta = item_id.clone();
+            spawn(async move {
+                if let Some(real_title) = crate::web_media::fetch_youtube_title(&url_for_meta).await
+                {
+                    let mut lib = state.library.write();
+                    if let Some(m) = lib.iter_mut().find(|x| x.id == id_for_meta) {
+                        m.title = real_title;
+                    }
+                }
+            });
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (has_custom_label, item_id);
         state.show_osd("Stream", format!("Opening {title}"));
     };
 
@@ -133,7 +186,7 @@ pub fn LiveTvView() -> Element {
                     div {
                         h2 { class: "vlc-dl-heading", "Network Streams & IPTV" }
                         p { class: "vlc-dl-sub",
-                            "Play direct HTTP/HTTPS, HLS (.m3u8), DASH (.mpd), RTSP, or YouTube URLs (Desktop) — or import your own M3U playlist."
+                            "Play direct HTTP/HTTPS, HLS (.m3u8), DASH (.mpd), RTSP, or YouTube URLs (Direct via yt-dlp on Desktop, Chromeless on Web) — or import your own M3U playlist."
                         }
                     }
                     button {
