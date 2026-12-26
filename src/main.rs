@@ -45,13 +45,20 @@ fn main() {
     }
     #[cfg(all(feature = "native", not(feature = "desktop")))]
     {
-        use dioxus::native::{Config, WindowAttributes};
-        let attrs = WindowAttributes::default()
-            .with_title("BlitzPlay")
-            .with_decorations(false)
-            .with_resizable(true);
-        let config = Config::new().with_window_attributes(attrs);
-        dioxus::native::launch_cfg(App, vec![], vec![Box::new(config)]);
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            use dioxus::native::{Config, WindowAttributes};
+            let attrs = WindowAttributes::default()
+                .with_title("BlitzPlay")
+                .with_decorations(false)
+                .with_resizable(true);
+            let config = Config::new().with_window_attributes(attrs);
+            dioxus::native::launch_cfg(App, vec![], vec![Box::new(config)]);
+        }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            dioxus::native::launch(App);
+        }
     }
     #[cfg(not(any(feature = "desktop", feature = "native")))]
     {
@@ -858,12 +865,11 @@ mod tests {
         assert!(html.contains("data-blitzplay-root=\"true\""));
         assert!(html.contains("vlc-topbar"));
         assert!(html.contains("nav-home"));
-        assert!(html.contains("Sintel (Open Movie)"));
+        assert!(html.contains("No media loaded"));
         assert!(html.contains("Playback controls"));
-        assert!(html.contains("Continue Watching"));
-        assert!(html.contains("Listen Again"));
+        assert!(html.contains("Drop media files or browse locally"));
         assert!(html.contains(r#"data-testid="vlc-topbar""#));
-        assert!(html.contains(r#"data-testid="resume-pill""#));
+        assert!(html.contains(r#"data-testid="quick-open-dropzone""#));
     }
 
     #[test]
@@ -960,7 +966,6 @@ mod tests {
         let html = dioxus_ssr::render_element(rsx! { DlHarness {} });
         assert!(html.contains("Media Downloader"));
         assert!(html.contains("yt-dlp"));
-        assert!(html.contains("Sintel (4K HDR Remaster)"));
     }
 
     #[test]
