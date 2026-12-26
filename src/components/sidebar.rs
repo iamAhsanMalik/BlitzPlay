@@ -23,7 +23,11 @@ pub fn LibrarySidebar() -> Element {
         NavSection::Settings,
     ];
 
-    #[cfg(all(feature = "native", not(feature = "desktop")))]
+    #[cfg(all(
+        feature = "native",
+        not(feature = "desktop"),
+        not(any(target_os = "android", target_os = "ios"))
+    ))]
     let native_win = dioxus::native::use_window();
 
     rsx! {
@@ -35,7 +39,7 @@ pub fn LibrarySidebar() -> Element {
                 {
                     dioxus::desktop::window().drag();
                 }
-                #[cfg(all(feature = "native", not(feature = "desktop")))]
+                #[cfg(all(feature = "native", not(feature = "desktop"), not(any(target_os = "android", target_os = "ios"))))]
                 {
                     let _ = native_win.drag_window();
                 }

@@ -57,8 +57,8 @@ native = [
     "dep:dioxus-native",
     "dep:rfd",
     "dioxus-blitzplay/blitz-surface",
-    "dioxus-blitzplay/auto-provision",
 ]
+auto-provision = ["dioxus-blitzplay/auto-provision"]
 mpv-native = ["dioxus-blitzplay/mpv-native"]
 
 [profile.release]

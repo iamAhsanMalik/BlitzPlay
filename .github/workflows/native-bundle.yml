@@ -62,7 +62,7 @@ jobs:
             key: macos
             os: macos-latest
             platform: --macos
-            package_types: "dmg"
+            package_types: "macos"
           - name: linux-appimage-deb
             key: linux
             os: ubuntu-latest
@@ -107,7 +107,10 @@ jobs:
         if: steps.filter.outputs.run == 'true' && runner.os == 'macOS' && (github.event_name == 'push' || inputs.with_mpv)
         run: |
           brew install mpv
-          echo "MPV_LIB_DIR=$(brew --prefix)/lib" >> "$GITHUB_ENV"
+          BREW_PREFIX="$(brew --prefix)"
+          echo "MPV_LIB_DIR=${BREW_PREFIX}/lib" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=${BREW_PREFIX}/lib:${LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=${BREW_PREFIX}/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
 
       - name: Setup MSVC dev environment (Windows)
         if: steps.filter.outputs.run == 'true' && runner.os == 'Windows' && (github.event_name == 'push' || inputs.with_mpv)
@@ -132,11 +135,31 @@ jobs:
           Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "mpv-dev.7z"
           New-Item -ItemType Directory -Force -Path "mpv-dev" | Out-Null
           7z x "mpv-dev.7z" -o"mpv-dev" -y | Out-Null
-          $defFile = Get-ChildItem -Path "mpv-dev" -Recurse -Filter "mpv.def" | Select-Object -First 1
           $dllFile = Get-ChildItem -Path "mpv-dev" -Recurse -Filter "libmpv-2.dll" | Select-Object -First 1
-          if (-not $defFile -or -not $dllFile) { throw "mpv.def or libmpv-2.dll not found in extracted archive" }
+          if (-not $dllFile) {
+            $dllFile = Get-ChildItem -Path "mpv-dev" -Recurse -Filter "mpv-2.dll" | Select-Object -First 1
+          }
+          if (-not $dllFile) {
+            Get-ChildItem -Path "mpv-dev" -Recurse | Select-Object FullName | Format-Table -AutoSize
+            throw "libmpv-2.dll not found in extracted archive"
+          }
           $mpvDir = (Resolve-Path "mpv-dev").Path
-          lib.exe /def:$($defFile.FullName) /out:"$mpvDir\mpv.lib" /machine:x64
+          $defFile = Get-ChildItem -Path "mpv-dev" -Recurse -Filter "mpv.def" | Select-Object -First 1
+          if (-not $defFile) {
+            Write-Host "mpv.def not in archive; generating from $($dllFile.Name) via dumpbin..."
+            $exports = & dumpbin.exe /nologo /exports $dllFile.FullName
+            $symbols = @()
+            foreach ($line in $exports) {
+              if ($line -match '^\s*\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(\S+)') {
+                $symbols += "  $($Matches[1])"
+              }
+            }
+            if ($symbols.Count -eq 0) { throw "Failed to extract exported symbols from $($dllFile.Name)" }
+            $defPath = Join-Path $mpvDir "mpv.def"
+            @("LIBRARY $($dllFile.Name)", "EXPORTS") + $symbols | Set-Content -Path $defPath -Encoding ascii
+            $defFile = Get-Item $defPath
+          }
+          lib.exe /nologo /def:$($defFile.FullName) /out:"$mpvDir\mpv.lib" /machine:x64
           Copy-Item -Path $dllFile.FullName -Destination "libmpv-2.dll" -Force
           # Inject libmpv-2.dll into [bundle] resources so NSIS and MSI installers bundle it next to blitzplay.exe
           $toml = Get-Content -Raw "Dioxus.toml"
@@ -182,11 +205,12 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           set -euo pipefail
-          features="native"
+          features="native,auto-provision"
           if [[ "$WITH_MPV" == "true" ]]; then
-            features="native,mpv-native"
+            features="native,auto-provision,mpv-native"
             if [[ -n "${MPV_LIB_DIR:-}" ]]; then
-              export RUSTFLAGS="${RUSTFLAGS:-} -L native=${MPV_LIB_DIR}"
+              mpv_lib_norm="${MPV_LIB_DIR//\\//}"
+              export RUSTFLAGS="${RUSTFLAGS:-} -L native=${mpv_lib_norm}"
             fi
           fi
           pkg_args=()
@@ -194,6 +218,20 @@ jobs:
             pkg_args+=(--package-types "$pkg")
           done
           dx bundle "$DX_PLATFORM" --renderer native --features "$features" --profile production "${pkg_args[@]}" --out-dir dist/native
+
+      - name: Create macOS DMG (hdiutil)
+        if: steps.filter.outputs.run == 'true' && runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_PATH=$(find dist/native -maxdepth 6 -name "*.app" -type d | head -n 1 || true)
+          if [[ -n "$APP_PATH" ]]; then
+            echo "Packaging $APP_PATH into DMG..."
+            hdiutil create -volname "BlitzPlay" -srcfolder "$APP_PATH" -ov -format UDZO "dist/native/BlitzPlay-macos.dmg"
+          else
+            echo "Warning: No .app bundle found under dist/native"
+            find dist/native -maxdepth 4
+          fi
 
       - name: Create Windows Portable ZIP (blitzplay.exe + libmpv-2.dll)
         if: steps.filter.outputs.run == 'true' && runner.os == 'Windows'
@@ -279,14 +317,22 @@ jobs:
         uses: DioxusLabs/dioxus-ci/actions/install-dioxus-cli@v0.1.0
         with:
           version: 0.8.0-alpha.4
+      - name: Setup JDK 17 for Android Gradle
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
       - name: Configure Android NDK environment
         run: |
           if [[ -z "${ANDROID_NDK_HOME:-}" && -d "${ANDROID_HOME}/ndk" ]]; then
             NDK_DIR=$(ls -1d "${ANDROID_HOME}/ndk/"* | sort -V | tail -n 1)
             echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
+            echo "NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
+          elif [[ -n "${ANDROID_NDK_HOME:-}" ]]; then
+            echo "NDK_HOME=${ANDROID_NDK_HOME}" >> "$GITHUB_ENV"
           fi
       - name: Bundle Android APK (Blitz Native)
-        run: dx bundle --platform android --renderer native --features native --release --out-dir dist/android
+        run: dx bundle --platform android --renderer native --features native --target aarch64-linux-android --release --out-dir dist/android
       - name: Upload Android Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -304,7 +350,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.98.1
         with:
-          targets: aarch64-apple-ios-sim
+          targets: aarch64-apple-ios-sim,aarch64-apple-ios
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: blitz-ios-sim
@@ -321,7 +367,7 @@ jobs:
         with:
           version: 0.8.0-alpha.4
       - name: Bundle iOS Simulator App (Blitz Native)
-        run: dx bundle --platform ios --renderer native --features native --release --out-dir dist/ios
+        run: dx bundle --platform ios --renderer native --features native --target aarch64-apple-ios-sim --release --out-dir dist/ios
       - name: Upload iOS Artifact
         uses: actions/upload-artifact@v4
         with:
