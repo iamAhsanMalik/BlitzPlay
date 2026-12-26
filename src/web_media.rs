@@ -966,6 +966,7 @@ mod imp {
                         watched: false,
                         source_uri: Some(blob_url),
                         last_played_at: crate::state::current_epoch_secs(),
+                        thumbnail_url: None,
                     };
                     state.library.write().push(item);
                     next_idx
@@ -1154,6 +1155,7 @@ pub fn build_desktop_download_request(
     requested_quality: dioxus_blitzplay::downloader::DownloadQuality,
     embed_subtitles: bool,
     embed_thumbnail: bool,
+    allow_playlist: bool,
 ) -> (dioxus_blitzplay::downloader::DownloadRequest, bool) {
     let ytdlp_path = dioxus_blitzplay::downloader::resolve_ytdlp_binary().ok();
     let has_ffmpeg =
@@ -1167,6 +1169,7 @@ pub fn build_desktop_download_request(
                 embed_subtitles,
                 embed_thumbnail,
                 subtitle_langs: None,
+                allow_playlist,
             },
             false,
         )
@@ -1188,6 +1191,7 @@ pub fn build_desktop_download_request(
                 embed_subtitles: false,
                 embed_thumbnail: false,
                 subtitle_langs: None,
+                allow_playlist,
             },
             true,
         )
@@ -1252,6 +1256,11 @@ pub fn resolve_desktop_direct_stream_with_bin(
         cmd.args([
             "--no-playlist",
             "--no-warnings",
+            "--no-check-certificates",
+            "--socket-timeout",
+            "10",
+            "--extractor-retries",
+            "1",
             "-f",
             "bestvideo[height<=4320]+bestaudio/best[height<=4320]/best",
             "--print",
@@ -1422,4 +1431,120 @@ mod desktop_edl_tests {
         assert_eq!(format_height_label(1440), "1440p");
         assert_eq!(format_height_label(1080), "1080p");
     }
+}
+
+/// Returns true if a URL looks like a YouTube/media playlist link.
+pub fn is_playlist_url(uri: &str) -> bool {
+    let lower = uri.trim().to_ascii_lowercase();
+    lower.contains("list=") || lower.contains("/playlist") || lower.contains("/sets/")
+}
+
+/// Extracts a reliable YouTube thumbnail URL (`hqdefault.jpg`) from common YouTube link formats.
+pub fn youtube_thumbnail_url(uri: &str) -> Option<String> {
+    let trimmed = uri.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if !(lower.contains("youtube.com") || lower.contains("youtu.be")) {
+        return None;
+    }
+    let id = if let Some(pos) = trimmed.find("v=") {
+        &trimmed[pos + 2..]
+    } else if let Some(pos) = trimmed.find("youtu.be/") {
+        &trimmed[pos + 9..]
+    } else if let Some(pos) = trimmed.find("/shorts/") {
+        &trimmed[pos + 8..]
+    } else if let Some(pos) = trimmed.find("/live/") {
+        &trimmed[pos + 6..]
+    } else {
+        let pos = trimmed.find("/embed/")?;
+        &trimmed[pos + 7..]
+    };
+    let clean: String = id
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    if clean.len() == 11 {
+        Some(format!("https://i.ytimg.com/vi/{clean}/hqdefault.jpg"))
+    } else {
+        None
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn encode_base64_simple(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = *chunk.get(1).unwrap_or(&0);
+        let b2 = *chunk.get(2).unwrap_or(&0);
+        out.push(TABLE[(b0 >> 2) as usize] as char);
+        out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(b2 & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+/// Extracts a small JPEG frame (`320px` wide) from a local video file using bundled/PATH `ffmpeg`
+/// and returns it as a `data:image/jpeg;base64,...` URI for instant library thumbnails.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn extract_local_video_thumbnail_data_uri(path: &str) -> Option<String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() || trimmed.contains("://") {
+        return None;
+    }
+    let ytdlp_path = dioxus_blitzplay::downloader::resolve_ytdlp_binary().ok();
+    let ffmpeg = dioxus_blitzplay::downloader::resolve_ffmpeg_binary(ytdlp_path.as_deref())
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(if cfg!(windows) {
+                "ffmpeg.exe"
+            } else {
+                "ffmpeg"
+            })
+        });
+
+    for seek in ["00:00:02", "00:00:00"] {
+        let mut cmd = std::process::Command::new(&ffmpeg);
+        cmd.args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            seek,
+            "-i",
+            trimmed,
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=320:-2",
+            "-q:v",
+            "6",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "mjpeg",
+            "pipe:1",
+        ]);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        if let Ok(out) = cmd.output() {
+            if out.status.success() && out.stdout.len() > 256 && out.stdout.len() < 120_000 {
+                let b64 = encode_base64_simple(&out.stdout);
+                return Some(format!("data:image/jpeg;base64,{b64}"));
+            }
+        }
+    }
+    None
 }

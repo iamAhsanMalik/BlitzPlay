@@ -128,6 +128,7 @@ pub fn DownloadsView() -> Element {
     let mut quality = use_signal(|| "2160p 4K");
     let mut container = use_signal(|| "MKV");
     let mut embed_subs = use_signal(|| true);
+    let mut allow_playlist = use_signal(|| false);
     let mut filter_tab = use_signal(|| "all");
     let mut category_tab = use_signal(|| "All");
     let mut table_mode = use_signal(|| true);
@@ -197,16 +198,18 @@ pub fn DownloadsView() -> Element {
     let raw_speed_mbps: f64 = jobs
         .iter()
         .filter(|j| j.status == DownloadStatus::Downloading)
-        .map(|j| parse_speed_mbps(&j.speed_label))
+        .map(|j| parse_speed_mbps(&j.speed_label).max(0.0))
         .sum::<f64>()
         + engine_tasks
             .iter()
+            .filter(|t| t.status == EngineDownloadStatus::Downloading)
             .filter_map(|t| t.progress.speed_bytes_per_sec)
+            .filter(|bps| bps.is_finite() && *bps > 0.0)
             .map(|bps| bps / (1024.0 * 1024.0))
             .sum::<f64>();
     let effective_speed_mbps = match speed_limit {
-        Some(cap) => raw_speed_mbps.min(f64::from(cap)),
-        None => raw_speed_mbps,
+        Some(cap) => raw_speed_mbps.clamp(0.0, f64::from(cap)),
+        None => raw_speed_mbps.max(0.0),
     };
 
     let current = state.current_item();
@@ -275,12 +278,14 @@ pub fn DownloadsView() -> Element {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(eng) = engine {
             let out_dir = expand_tilde_path(&state.settings.read().record_dir);
+            let playlist_mode = (allow_playlist)() || crate::web_media::is_playlist_url(&url);
             let (req, used_fallback) = crate::web_media::build_desktop_download_request(
                 url.clone(),
                 out_dir,
                 map_quality_preset((format)(), (quality)()),
                 (embed_subs)(),
                 true,
+                playlist_mode,
             );
             eng.start_download(req);
             url_input.set(String::new());
@@ -289,8 +294,10 @@ pub fn DownloadsView() -> Element {
                     "yt-dlp",
                     "Downloading progressive MP4 (install ffmpeg for 4K muxing)",
                 );
+            } else if playlist_mode {
+                state.show_osd("yt-dlp", "Playlist download started (16-thread)");
             } else {
-                state.show_osd("yt-dlp", "Live download started via blitzplay-dl");
+                state.show_osd("yt-dlp", "16-thread download started via blitzplay-dl");
             }
             return;
         }
@@ -454,7 +461,7 @@ pub fn DownloadsView() -> Element {
                     }
                     div { class: "vlc-idm-kpi-text",
                         span { class: "vlc-idm-kpi-label", "Engine Mode" }
-                        strong { class: "vlc-idm-kpi-val vlc-mono", "8-Seg · Resumable" }
+                        strong { class: "vlc-idm-kpi-val vlc-mono", "16-Thread · Resumable" }
                     }
                 }
                 button {
@@ -518,6 +525,7 @@ pub fn DownloadsView() -> Element {
                                                 map_quality_preset((format)(), (quality)()),
                                                 (embed_subs)(),
                                                 true,
+                                                (allow_playlist)(),
                                             );
                                         eng.start_download(req);
                                         if used_fallback {
@@ -708,6 +716,18 @@ pub fn DownloadsView() -> Element {
                             if (embed_subs)() { "✓ Embed Subtitles & Chapters" } else { "Embed Subtitles & Chapters" }
                         }
                         button {
+                            class: if (allow_playlist)() || crate::web_media::is_playlist_url(&(url_input)()) { "vlc-chip-btn vlc-chip-btn-active" } else { "vlc-chip-btn" },
+                            r#type: "button",
+                            "data-testid": "dl-playlist-toggle",
+                            title: "Download full YouTube/media playlists (auto-enabled when a playlist URL is pasted)",
+                            onclick: move |_| allow_playlist.toggle(),
+                            if (allow_playlist)() || crate::web_media::is_playlist_url(&(url_input)()) {
+                                "✓ Playlist Mode"
+                            } else {
+                                "Single Video"
+                            }
+                        }
+                        button {
                             class: "vlc-dl-folder-pill vlc-mono",
                             r#type: "button",
                             style: "cursor: pointer;",
@@ -883,18 +903,12 @@ pub fn DownloadsView() -> Element {
                         let task_id_remove = task.id.clone();
                         let out_path_play = task.output_path.clone();
                         let pct = task.progress.percent.clamp(0.0, 100.0);
-                        let dl_size = format_bytes(task.progress.downloaded_bytes);
-                        let speed = task
+                        let display_title = task
                             .progress
-                            .speed_bytes_per_sec
-                            .map(|s| format!("{}/s", format_bytes(s as u64)))
-                            .unwrap_or_else(|| "--".to_string());
-                        let eta = task
-                            .progress
-                            .eta_secs
-                            .map(|s| format!("{:02}:{:02}", s / 60, s % 60))
-                            .unwrap_or_else(|| "--:--".to_string());
-                        let status_label = format!("{:?}", task.status);
+                            .title
+                            .as_deref()
+                            .filter(|t| !t.trim().is_empty())
+                            .unwrap_or(&task.title);
                         let is_done = task.status == EngineDownloadStatus::Completed;
                         let is_active = matches!(
                             task.status,
@@ -903,13 +917,55 @@ pub fn DownloadsView() -> Element {
                                 | EngineDownloadStatus::Downloading
                                 | EngineDownloadStatus::PostProcessing
                         );
+                        let dl_size = match (task.progress.downloaded_bytes, task.progress.total_bytes) {
+                            (dl, Some(tot)) if tot > 0 => {
+                                format!("{} / {}", format_bytes(dl), format_bytes(tot))
+                            }
+                            (dl, _) if dl > 0 => format_bytes(dl),
+                            _ if is_active => "Fetching...".to_string(),
+                            _ => "0 KB".to_string(),
+                        };
+                        let speed = task
+                            .progress
+                            .speed_bytes_per_sec
+                            .filter(|s| s.is_finite() && *s > 0.0)
+                            .map(|s| format!("{}/s", format_bytes(s as u64)))
+                            .unwrap_or_else(|| if is_active { "Connecting...".to_string() } else { "--".to_string() });
+                        let eta = task
+                            .progress
+                            .eta_secs
+                            .map(|s| format!("{:02}:{:02}", s / 60, s % 60))
+                            .unwrap_or_else(|| "--:--".to_string());
+                        let status_label = match task.status {
+                            EngineDownloadStatus::Queued => "Queued",
+                            EngineDownloadStatus::FetchingMetadata => "Fetching Info",
+                            EngineDownloadStatus::Downloading => "Downloading",
+                            EngineDownloadStatus::PostProcessing => "Merging",
+                            EngineDownloadStatus::Completed => "Completed",
+                            EngineDownloadStatus::Failed => "Failed",
+                            EngineDownloadStatus::Cancelled => "Cancelled",
+                        };
+                        let phase_text = task
+                            .progress
+                            .phase
+                            .as_deref()
+                            .filter(|p| !p.trim().is_empty())
+                            .unwrap_or(match task.status {
+                                EngineDownloadStatus::Queued => "Queued",
+                                EngineDownloadStatus::FetchingMetadata => "Fetching video info...",
+                                EngineDownloadStatus::Downloading => "16-thread active",
+                                EngineDownloadStatus::PostProcessing => "Muxing audio & video...",
+                                EngineDownloadStatus::Completed => "Ready to play",
+                                EngineDownloadStatus::Failed => "Failed",
+                                EngineDownloadStatus::Cancelled => "Cancelled",
+                            });
                         rsx! {
                             div {
                                 key: "eng-{task.id}",
                                 class: if (table_mode)() { "vlc-idm-row" } else { "vlc-dl-card" },
                                 div { class: "vlc-idm-cell-file",
                                     div { class: "vlc-dl-card-title-row",
-                                        span { class: "vlc-dl-title", "{task.title}" }
+                                        span { class: "vlc-dl-title", "{display_title}" }
                                         span {
                                             class: if is_done {
                                                 "vlc-dl-status vlc-dl-status-done"
@@ -930,8 +986,8 @@ pub fn DownloadsView() -> Element {
                                 }
                                 div { class: "vlc-idm-cell-size vlc-mono", "{dl_size}" }
                                 div { class: "vlc-idm-cell-prog",
-                                    SegmentProgressBar { pct, segments: 8, completed: is_done, paused: !is_active && !is_done }
-                                    span { class: "vlc-mono vlc-dl-stats", "{pct:.0}% · live engine" }
+                                    SegmentProgressBar { pct, segments: 16, completed: is_done, paused: !is_active && !is_done }
+                                    span { class: "vlc-mono vlc-dl-stats", "{pct:.1}% · {phase_text}" }
                                 }
                                 div { class: "vlc-idm-cell-speed vlc-mono",
                                     strong { "{speed}" }
