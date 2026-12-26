@@ -27,6 +27,7 @@ mod effects;
 mod state;
 mod storage;
 mod theme;
+mod updater;
 mod web_media;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -101,6 +102,14 @@ pub fn App() -> Element {
 fn AppShell() -> Element {
     let mut state = use_context_provider(PlayerState::new);
     let engine = use_player();
+
+    // Silently check GitHub Releases for a newer BlitzPlay player build on launch
+    #[cfg(not(test))]
+    use_future(move || async move {
+        if state.settings.read().auto_updates {
+            crate::state::trigger_update_check(state, false);
+        }
+    });
 
     // Hydrate persisted state from IndexedDB on Web/WASM (native hydrates synchronously in PlayerState::new)
     #[cfg(target_arch = "wasm32")]
