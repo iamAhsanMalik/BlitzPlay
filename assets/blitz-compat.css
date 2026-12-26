@@ -13,7 +13,7 @@
 
 /* Subtle 1px frame on frameless desktop/Blitz windows */
 .vlc-root {
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--vlc-border);
 }
 
 /* 2. Topbar search pill vertical clearance */
@@ -71,7 +71,8 @@
 }
 
 /* 5. Settings sidebar: prevent active/hover button width overflow */
-.vlc-settings-nav {
+.vlc-set-nav {
+  min-width: 0;
   overflow-x: hidden;
 }
 
@@ -422,4 +423,11 @@
 
 .vlc-vol-text-danger {
   color: #e14b32;
+}
+
+/* Neutralize remaining backdrop-filter rules for Blitz compositor stability */
+.vlc-osd-bottom,
+.vlc-dropzone-overlay {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
 }
