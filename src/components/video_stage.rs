@@ -278,25 +278,7 @@ pub fn VideoStage() -> Element {
                 }
                 {
                     let eng_status = engine.map(|e| (e.state)().status);
-                    let is_eng_loading = matches!(
-                        eng_status,
-                        Some(
-                            dioxus_blitzplay::core::PlaybackStatus::Loading
-                                | dioxus_blitzplay::core::PlaybackStatus::Buffering
-                        )
-                    );
                     let custom_loading = (state.stream_loading_status)();
-                    if matches!(
-                        eng_status,
-                        Some(
-                            dioxus_blitzplay::core::PlaybackStatus::Playing
-                                | dioxus_blitzplay::core::PlaybackStatus::Paused
-                                | dioxus_blitzplay::core::PlaybackStatus::Ended
-                        )
-                    ) && custom_loading.is_some()
-                    {
-                        state.stream_loading_status.set(None);
-                    }
                     let loading_label = if let Some(msg) = custom_loading {
                         Some(msg)
                     } else if matches!(
@@ -313,17 +295,13 @@ pub fn VideoStage() -> Element {
                         None
                     };
                     if let Some(msg) = loading_label {
-                        if is_eng_loading || (state.stream_loading_status)().is_some() {
-                            rsx! {
-                                div {
-                                    class: "vlc-stage-loading-overlay",
-                                    "data-testid": "stage-loading-overlay",
-                                    div { class: "vlc-spinner" }
-                                    span { class: "vlc-stage-loading-text", "{msg}" }
-                                }
+                        rsx! {
+                            div {
+                                class: "vlc-stage-loading-overlay",
+                                "data-testid": "stage-loading-overlay",
+                                div { class: "vlc-spinner" }
+                                span { class: "vlc-stage-loading-text", "{msg}" }
                             }
-                        } else {
-                            rsx! {}
                         }
                     } else {
                         rsx! {}

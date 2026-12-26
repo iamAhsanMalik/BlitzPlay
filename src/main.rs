@@ -183,9 +183,12 @@ fn AppShell() -> Element {
                 }
             }
             let was_ended = prev_status() == PlaybackStatus::Ended;
+            let is_resolving = (state.stream_loading_status)()
+                .as_deref()
+                .is_some_and(|s| s.starts_with("Resolving"));
             match eng_state.status {
                 PlaybackStatus::Playing => {
-                    if (state.stream_loading_status)().is_some() {
+                    if !is_resolving && (state.stream_loading_status)().is_some() {
                         state.stream_loading_status.set(None);
                     }
                     if !(state.is_playing)() {
@@ -193,7 +196,8 @@ fn AppShell() -> Element {
                     }
                 }
                 PlaybackStatus::Paused | PlaybackStatus::Idle | PlaybackStatus::Error => {
-                    if eng_state.status != PlaybackStatus::Idle
+                    if !is_resolving
+                        && eng_state.status != PlaybackStatus::Idle
                         && (state.stream_loading_status)().is_some()
                     {
                         state.stream_loading_status.set(None);

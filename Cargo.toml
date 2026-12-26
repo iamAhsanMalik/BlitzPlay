@@ -8,7 +8,7 @@ description = "BlitzPlay — Cross-platform native media player built with Dioxu
 
 [dependencies]
 dioxus = "=0.8.0-alpha.4"
-dioxus-blitzplay = { git = "https://github.com/iamAhsanMalik/blitzplay-engine", rev = "7398349f54df769231f1539445cf6454e04d0347" }
+dioxus-blitzplay = { git = "https://github.com/iamAhsanMalik/blitzplay-engine", rev = "b59083a41148f5471ba40c4014159f227b58975d" }
 dioxus-components = { git = "https://github.com/iamAhsanMalik/dioxus-ui", branch = "main" }
 dioxus-primitives = { git = "https://github.com/iamAhsanMalik/dioxus-ui", branch = "main" }
 dioxus-icons = "=0.2.0-alpha.4"

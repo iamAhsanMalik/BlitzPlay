@@ -1680,6 +1680,7 @@ pub fn play_item_at(
             let aspect = (state.aspect_mode)();
             let item_id = item.id.clone();
             let quality_pref = (state.stream_quality)();
+            eng.stop();
             state.stream_loading_status.set(Some(format!(
                 "Resolving stream ({quality_pref}) with yt-dlp..."
             )));

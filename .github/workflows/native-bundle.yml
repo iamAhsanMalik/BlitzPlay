@@ -170,9 +170,11 @@ jobs:
           }
           lib.exe /nologo /def:$($defFile.FullName) /out:"$mpvDir\mpv.lib" /machine:x64
           Copy-Item -Path $dllFile.FullName -Destination "libmpv-2.dll" -Force
-          # Bundle official yt-dlp.exe and ffmpeg.exe next to blitzplay.exe for instant YouTube 4K/8K playback & muxing
+          # Bundle official yt-dlp.exe, qjs.exe (~2 MB QuickJS-NG for YouTube EJS), and ffmpeg.exe next to blitzplay.exe
           Write-Host "Downloading yt-dlp.exe..."
           Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "yt-dlp.exe"
+          Write-Host "Downloading qjs.exe (QuickJS-NG ~2 MB for YouTube EJS)..."
+          Invoke-WebRequest -Uri "https://github.com/quickjs-ng/quickjs/releases/latest/download/qjs-windows-x86_64.exe" -OutFile "qjs.exe"
           Write-Host "Downloading lean ffmpeg.exe (BtbN win64-lgpl)..."
           $ffRelease = Invoke-RestMethod -Uri "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest" -Headers $headers
           $ffAsset = $ffRelease.assets | Where-Object { $_.name -match '^ffmpeg-master-latest-win64-lgpl\.zip$' } | Select-Object -First 1
@@ -182,7 +184,7 @@ jobs:
           if (-not $ffAsset) {
             $ffAsset = $ffRelease.assets | Where-Object { $_.name -match 'win64-gpl\.zip$' -and $_.name -notmatch 'shared' } | Select-Object -First 1
           }
-          $bundledResources = @('"libmpv-2.dll"', '"yt-dlp.exe"')
+          $bundledResources = @('"libmpv-2.dll"', '"yt-dlp.exe"', '"qjs.exe"')
           if ($ffAsset) {
             Invoke-WebRequest -Uri $ffAsset.browser_download_url -OutFile "ffmpeg-win64.zip"
             New-Item -ItemType Directory -Force -Path "ffmpeg-win64" | Out-Null
@@ -294,7 +296,7 @@ jobs:
             $portableDir = "dist/portable-stage"
             New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
             Copy-Item -Path $exe.FullName -Destination "$portableDir\blitzplay.exe" -Force
-            foreach ($extra in @("libmpv-2.dll", "yt-dlp.exe", "ffmpeg.exe")) {
+            foreach ($extra in @("libmpv-2.dll", "yt-dlp.exe", "qjs.exe", "ffmpeg.exe")) {
               if (Test-Path $extra) {
                 Copy-Item -Path $extra -Destination "$portableDir\$extra" -Force
               }
