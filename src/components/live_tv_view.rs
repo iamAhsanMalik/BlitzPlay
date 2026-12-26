@@ -1,6 +1,5 @@
-use crate::state::use_player_state;
+use crate::state::{play_item_at, use_player_state, MediaItem, MediaKind, PlayerState};
 use dioxus::prelude::*;
-use dioxus_blitzplay::core::MediaSource;
 use dioxus_blitzplay::PlayerContext;
 use dioxus_components::badge::{Badge, BadgeVariant};
 use dioxus_icons::lucide::{Cast, ChevronDown, ChevronUp, Globe, Play, Radio};
@@ -117,6 +116,59 @@ const CAST_DEVICES: [&str; 3] = [
     "Studio Apple TV · AirPlay",
 ];
 
+fn is_valid_stream_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("rtsp://")
+        || lower.starts_with("rtmp://")
+        || lower.starts_with("udp://")
+        || lower.starts_with("rtp://")
+        || lower.starts_with("mms://")
+}
+
+fn play_stream_in_library(
+    mut state: PlayerState,
+    engine: Option<PlayerContext>,
+    title: String,
+    url: String,
+) {
+    let existing_idx = state
+        .library
+        .read()
+        .iter()
+        .position(|m| m.source_uri.as_deref() == Some(url.as_str()));
+    let idx = if let Some(i) = existing_idx {
+        i
+    } else {
+        let slug: String = title
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .take(18)
+            .collect::<String>()
+            .to_ascii_lowercase();
+        let next_num = state.library.read().len();
+        state.library.write().insert(
+            0,
+            MediaItem {
+                id: format!("stream-{slug}-{next_num}"),
+                title,
+                subtitle: format!("Network Stream · {url}"),
+                artist_or_studio: "Live / Network".to_string(),
+                codec: "HLS / RTSP".to_string(),
+                duration_secs: 3600,
+                resume_pct: 0.0,
+                watched: false,
+                kind: MediaKind::Video,
+                resolution: "LIVE".to_string(),
+                source_uri: Some(url),
+            },
+        );
+        0
+    };
+    play_item_at(state, engine, idx, None);
+}
+
 #[component]
 pub fn LiveTvView() -> Element {
     let mut state = use_player_state();
@@ -197,12 +249,12 @@ pub fn LiveTvView() -> Element {
                         class: "vlc-quick-open-btn",
                         r#type: "button",
                         onclick: move |_| {
-                            state.is_playing.set(true);
-                            state.stage_visible.set(true);
-                            if let Some(eng) = engine {
-                                eng.load(MediaSource::Url(current_ch.stream_url.to_string()));
-                                eng.play();
-                            }
+                            play_stream_in_library(
+                                state,
+                                engine,
+                                format!("CH {} · {}", current_ch.number, current_ch.name),
+                                current_ch.stream_url.to_string(),
+                            );
                             status_msg.set(Some(format!("Tuned to {} ({})", current_ch.name, cast_target())));
                         },
                         Play { size: "13px" }
@@ -310,6 +362,8 @@ pub fn LiveTvView() -> Element {
                         class: "vlc-text-input vlc-bidi-ltr",
                         r#type: "text",
                         value: "{stream_input}",
+                        onfocus: move |_| state.input_focused.set(true),
+                        onblur: move |_| state.input_focused.set(false),
                         oninput: move |evt| stream_input.set(evt.value()),
                         placeholder: "https://.../stream.m3u8 or rtsp://...",
                     }
@@ -319,18 +373,21 @@ pub fn LiveTvView() -> Element {
                         "data-testid": "open-stream-btn",
                         onclick: move |_| {
                             let url = stream_input().trim().to_string();
-                            if !url.is_empty() {
-                                if !stream_history.read().contains(&url) {
-                                    stream_history.write().insert(0, url.clone());
-                                }
-                                status_msg.set(Some(format!("Streaming: {url}")));
-                                state.is_playing.set(true);
-                                state.stage_visible.set(true);
-                                if let Some(eng) = engine {
-                                    eng.load(MediaSource::Url(url));
-                                    eng.play();
-                                }
+                            if !is_valid_stream_url(&url) {
+                                status_msg.set(Some("Enter a valid stream URL (http://, https://, rtsp://, rtmp://, udp://)".to_string()));
+                                return;
                             }
+                            if !stream_history.read().contains(&url) {
+                                stream_history.write().insert(0, url.clone());
+                            }
+                            let label = url
+                                .rsplit('/')
+                                .next()
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or("Network Stream")
+                                .to_string();
+                            status_msg.set(Some(format!("Streaming: {url}")));
+                            play_stream_in_library(state, engine, format!("Stream · {label}"), url);
                         },
                         Play { size: "13px" }
                         span { "Play Stream" }

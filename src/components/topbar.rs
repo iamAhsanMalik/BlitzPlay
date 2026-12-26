@@ -247,6 +247,9 @@ pub fn TopBar() -> Element {
                             }
                             #[cfg(all(feature = "native", not(feature = "desktop")))]
                             {
+                                if let Some(eng) = engine {
+                                    eng.stop();
+                                }
                                 std::process::exit(0);
                             }
                             #[cfg(not(any(feature = "desktop", feature = "native")))]
@@ -337,6 +340,26 @@ pub fn open_native_media_dialog(
                     "opus", "m4a", "aac", "wma", "srt", "vtt", "ass", "ssa", "m3u", "m3u8",
                 ],
             );
+        if let Some(handles) = dialog.pick_files().await {
+            let paths: Vec<std::path::PathBuf> = handles
+                .into_iter()
+                .map(|h| h.path().to_path_buf())
+                .collect();
+            crate::state::open_and_play_paths(state, engine, paths);
+        }
+    });
+}
+
+/// Opens a subtitle-only native file picker on Blitz (`native` feature).
+#[cfg(all(feature = "native", not(feature = "desktop")))]
+pub fn open_native_subtitle_dialog(
+    state: crate::state::PlayerState,
+    engine: Option<dioxus_blitzplay::PlayerContext>,
+) {
+    spawn(async move {
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_title("Load Subtitle File — BlitzPlay")
+            .add_filter("Subtitles", &["srt", "vtt", "ass", "ssa"]);
         if let Some(handles) = dialog.pick_files().await {
             let paths: Vec<std::path::PathBuf> = handles
                 .into_iter()

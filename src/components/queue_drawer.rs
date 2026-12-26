@@ -36,7 +36,32 @@ pub fn QueueDrawer() -> Element {
     let pos = (state.position_secs)() as u32;
     let bookmarks = state.bookmarks.read().clone();
 
-    let active_chapter_idx = CHAPTERS
+    let engine_chapters = engine
+        .map(|eng| (eng.state)().chapters.clone())
+        .unwrap_or_default();
+    let resolved_chapters: Vec<(String, u32, u32)> = if !engine_chapters.is_empty() {
+        let dur_total = current.duration_secs.max(1);
+        engine_chapters
+            .iter()
+            .enumerate()
+            .map(|(i, ch)| {
+                let start = ch.start_secs.max(0.0) as u32;
+                let end = engine_chapters
+                    .get(i + 1)
+                    .map(|n| n.start_secs.max(0.0) as u32)
+                    .unwrap_or(dur_total)
+                    .max(start + 1);
+                (ch.title.clone(), start, end)
+            })
+            .collect()
+    } else {
+        CHAPTERS
+            .iter()
+            .map(|(t, s, e)| ((*t).to_string(), *s, *e))
+            .collect()
+    };
+
+    let active_chapter_idx = resolved_chapters
         .iter()
         .enumerate()
         .rev()
@@ -57,7 +82,7 @@ pub fn QueueDrawer() -> Element {
             let can_move_down = idx + 1 < total_items;
             rsx! {
                 div {
-                    key: "dnd-q-{item.id}-{idx}",
+                    key: "dnd-q-{item.id}",
                     class: if is_active { "vlc-dnd-queue-row vlc-dnd-queue-active" } else { "vlc-dnd-queue-row" },
                     onclick: move |_| {
                         play_item_at(state, engine, idx, None);
@@ -120,6 +145,28 @@ pub fn QueueDrawer() -> Element {
                                 }
                             },
                             ChevronDown { size: "12px" }
+                        }
+                        if total_items > 1 {
+                            button {
+                                class: "vlc-dnd-move-btn",
+                                r#type: "button",
+                                aria_label: "Remove item from queue",
+                                title: "Remove",
+                                onclick: move |evt| {
+                                    evt.stop_propagation();
+                                    let mut lib = state.library.write();
+                                    if lib.len() > 1 && idx < lib.len() {
+                                        lib.remove(idx);
+                                        let new_len = lib.len();
+                                        drop(lib);
+                                        let cur = (state.active_index)();
+                                        if cur > idx || cur >= new_len {
+                                            state.active_index.set(cur.saturating_sub(1).min(new_len - 1));
+                                        }
+                                    }
+                                },
+                                Trash2 { size: "11px" }
+                            }
                         }
                     }
                 }
@@ -219,7 +266,7 @@ pub fn QueueDrawer() -> Element {
                         div { class: "vlc-drawer-scroll",
                             DragAndDropList {
                                 items: queue_dnd_items,
-                                is_removable: true,
+                                is_removable: false,
                                 aria_label: Some("Playback queue items".to_string()),
                             }
                         }
@@ -231,10 +278,10 @@ pub fn QueueDrawer() -> Element {
                     div { class: "vlc-drawer-pane",
                         div { class: "vlc-drawer-section-head",
                             span { class: "vlc-drawer-section-title", "{current.title}" }
-                            Badge { variant: BadgeVariant::Secondary, "Ch. {active_chapter_idx + 1} / {CHAPTERS.len()}" }
+                            Badge { variant: BadgeVariant::Secondary, "Ch. {active_chapter_idx + 1} / {resolved_chapters.len()}" }
                         }
                         div { class: "vlc-drawer-scroll vlc-chapter-list",
-                            for (idx, (title, start, end)) in CHAPTERS.into_iter().enumerate() {
+                            for (idx, (title, start, end)) in resolved_chapters.into_iter().enumerate() {
                                 {
                                     let is_active = idx == active_chapter_idx;
                                     let span_secs = end.saturating_sub(start).max(1);
@@ -287,6 +334,8 @@ pub fn QueueDrawer() -> Element {
                                 r#type: "text",
                                 placeholder: "Note at {format_time(pos)}...",
                                 value: "{bookmark_note}",
+                                onfocus: move |_| state.input_focused.set(true),
+                                onblur: move |_| state.input_focused.set(false),
                                 oninput: move |evt| bookmark_note.set(evt.value()),
                                 onkeydown: move |evt| {
                                     if evt.code() == Code::Enter {
