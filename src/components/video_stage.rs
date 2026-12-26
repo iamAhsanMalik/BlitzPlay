@@ -190,10 +190,6 @@ pub fn VideoStage() -> Element {
                             },
                             style: "width: 100%; height: 100%; border: 0; display: block; background: #000;",
                         }
-                        div {
-                            class: "vlc-embed-shield",
-                            "data-testid": "vlc-embed-shield",
-                        }
                     }
                 } else if let Some(src) = web_video_src.clone() {
                     video {
