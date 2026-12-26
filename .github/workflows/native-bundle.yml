@@ -23,9 +23,9 @@ on:
         default: true
         type: boolean
       publish_release:
-        description: "Also publish built installers to a GitHub Pre-Release"
+        description: "Publish built installers to GitHub Releases (one-click download buttons)"
         required: true
-        default: false
+        default: true
         type: boolean
   push:
     tags:
@@ -205,6 +205,24 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           set -euo pipefail
+          # Prepend ~/.cargo/bin so Dioxus CLI `dx` is never shadowed by Deno's `dx` on macOS/Linux
+          export PATH="$HOME/.cargo/bin:$PATH"
+          DX_BIN="$HOME/.cargo/bin/dx"
+          if [[ "${RUNNER_OS:-}" == "Windows" ]]; then
+            DX_BIN="$HOME/.cargo/bin/dx.exe"
+            # Prevent Git Bash's /usr/bin/link.exe (GNU coreutils) from shadowing MSVC's link.exe
+            if [[ -n "${VCToolsInstallDir:-}" ]]; then
+              msvc_bin_win="${VCToolsInstallDir}bin\\Hostx64\\x64"
+              msvc_bin_unix="$(cygpath -u "$msvc_bin_win")"
+              export PATH="${msvc_bin_unix}:$PATH"
+              export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="${msvc_bin_win}\\link.exe"
+            fi
+          fi
+          if [[ ! -x "$DX_BIN" ]]; then
+            DX_BIN="$(command -v dx)"
+          fi
+          echo "Using Dioxus CLI: $DX_BIN"
+          "$DX_BIN" --version
           features="native,auto-provision"
           if [[ "$WITH_MPV" == "true" ]]; then
             features="native,auto-provision,mpv-native"
@@ -217,7 +235,7 @@ jobs:
           for pkg in $DX_PACKAGE_TYPES; do
             pkg_args+=(--package-types "$pkg")
           done
-          dx bundle "$DX_PLATFORM" --renderer native --features "$features" --profile production "${pkg_args[@]}" --out-dir dist/native
+          "$DX_BIN" bundle "$DX_PLATFORM" --renderer native --features "$features" --profile production "${pkg_args[@]}" --out-dir dist/native
 
       - name: Create macOS DMG (hdiutil)
         if: steps.filter.outputs.run == 'true' && runner.os == 'macOS'
@@ -283,7 +301,9 @@ jobs:
         with:
           version: 0.8.0-alpha.4
       - name: Bundle Web App
-        run: dx bundle --platform web --release --features web --out-dir dist/web
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          "$HOME/.cargo/bin/dx" bundle --platform web --release --features web --out-dir dist/web
       - name: Upload Web Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -332,7 +352,9 @@ jobs:
             echo "NDK_HOME=${ANDROID_NDK_HOME}" >> "$GITHUB_ENV"
           fi
       - name: Bundle Android APK (Blitz Native)
-        run: dx bundle --platform android --renderer native --features native --target aarch64-linux-android --release --out-dir dist/android
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          "$HOME/.cargo/bin/dx" bundle --platform android --renderer native --features native --target aarch64-linux-android --release --out-dir dist/android
       - name: Upload Android Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -367,7 +389,9 @@ jobs:
         with:
           version: 0.8.0-alpha.4
       - name: Bundle iOS Simulator App (Blitz Native)
-        run: dx bundle --platform ios --renderer native --features native --target aarch64-apple-ios-sim --release --out-dir dist/ios
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          "$HOME/.cargo/bin/dx" bundle --platform ios --renderer native --features native --target aarch64-apple-ios-sim --release --out-dir dist/ios
       - name: Upload iOS Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -398,10 +422,32 @@ jobs:
           ls -la release-files/
 
       - name: Create GitHub Release
+        id: gh_release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: "${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('dev-build-{0}', github.run_number) }}"
-          name: "${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('BlitzPlay Dev Build #{0}', github.run_number) }}"
+          tag_name: "${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'nightly' }}"
+          name: "${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('BlitzPlay Latest Build (#{0})', github.run_number) }}"
           prerelease: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+          make_latest: "${{ startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}"
           generate_release_notes: true
           files: release-files/*
+
+      - name: Write One-Click Download Summary
+        shell: bash
+        env:
+          TAG: "${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'nightly' }}"
+          REPO: "${{ github.repository }}"
+        run: |
+          {
+            echo "## BlitzPlay Downloads"
+            echo ""
+            echo "Direct installers are published on **[GitHub Releases](https://github.com/${REPO}/releases/tag/${TAG})**:"
+            echo ""
+            echo "| File | Download |"
+            echo "|------|----------|"
+            for f in release-files/*; do
+              [[ -f "$f" ]] || continue
+              name="$(basename "$f")"
+              echo "| \`${name}\` | [Download](https://github.com/${REPO}/releases/download/${TAG}/${name}) |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
