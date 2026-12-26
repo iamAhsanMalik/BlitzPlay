@@ -168,12 +168,19 @@ pub fn TopBar() -> Element {
                                     multiple: true,
                                     accept: "video/*,audio/*,.mkv,.mp4,.webm,.mov,.avi,.mp3,.flac,.wav,.ogg,.srt,.vtt,.ass",
                                     onchange: move |evt| {
-                                        let paths: Vec<std::path::PathBuf> = evt
-                                            .files()
-                                            .into_iter()
-                                            .map(|f| f.path())
-                                            .collect();
-                                        crate::state::open_and_play_paths(state, engine, paths);
+                                        #[cfg(target_arch = "wasm32")]
+                                        {
+                                            crate::web_media::ingest_web_files(evt.files(), state, engine);
+                                        }
+                                        #[cfg(not(target_arch = "wasm32"))]
+                                        {
+                                            let paths: Vec<std::path::PathBuf> = evt
+                                                .files()
+                                                .into_iter()
+                                                .map(|f| f.path())
+                                                .collect();
+                                            crate::state::open_and_play_paths(state, engine, paths);
+                                        }
                                     },
                                 }
                                 FolderOpen { size: "13px" }

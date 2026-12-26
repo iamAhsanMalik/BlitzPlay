@@ -1,4 +1,5 @@
 #[cfg(not(all(feature = "native", not(feature = "desktop"))))]
+#[cfg(not(target_arch = "wasm32"))]
 use crate::state::open_and_play_paths;
 use crate::state::{format_time, play_item_at, use_player_state, MediaKind, NavSection};
 use dioxus::prelude::*;
@@ -7,6 +8,7 @@ use dioxus_components::badge::{Badge, BadgeVariant};
 use dioxus_components::progress::Progress;
 use dioxus_icons::lucide::{Disc3, FolderOpen, Play, Radio, Upload};
 #[cfg(not(all(feature = "native", not(feature = "desktop"))))]
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 
 const SUPPORTED_FORMATS: [&str; 6] = ["MP4", "MKV", "WEBM", "FLAC", "MP3", "SRT / ASS"];
@@ -176,12 +178,19 @@ pub fn HomeHub() -> Element {
                                             multiple: true,
                                             accept: "video/*,audio/*,.mkv,.mp4,.webm,.mov,.avi,.mp3,.flac,.wav,.ogg,.srt,.vtt,.ass",
                                             onchange: move |evt| {
-                                                let paths: Vec<PathBuf> = evt
-                                                    .files()
-                                                    .into_iter()
-                                                    .map(|f| f.path())
-                                                    .collect();
-                                                open_and_play_paths(state, engine, paths);
+                                                #[cfg(target_arch = "wasm32")]
+                                                {
+                                                    crate::web_media::ingest_web_files(evt.files(), state, engine);
+                                                }
+                                                #[cfg(not(target_arch = "wasm32"))]
+                                                {
+                                                    let paths: Vec<PathBuf> = evt
+                                                        .files()
+                                                        .into_iter()
+                                                        .map(|f| f.path())
+                                                        .collect();
+                                                    open_and_play_paths(state, engine, paths);
+                                                }
                                             },
                                         }
                                         FolderOpen { size: "14px" }
