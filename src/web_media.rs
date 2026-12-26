@@ -936,6 +936,7 @@ mod imp {
                     if let Some(m) = state.library.write().get_mut(ei) {
                         m.source_uri = Some(blob_url);
                         m.resume_pct = 0.0;
+                        m.last_played_at = crate::state::current_epoch_secs();
                     }
                     ei
                 } else {
@@ -964,6 +965,7 @@ mod imp {
                         artist_or_studio: "Browser Local".to_string(),
                         watched: false,
                         source_uri: Some(blob_url),
+                        last_played_at: crate::state::current_epoch_secs(),
                     };
                     state.library.write().push(item);
                     next_idx
@@ -1120,8 +1122,31 @@ pub struct ResolvedDesktopStream {
     pub resolution: Option<String>,
 }
 
-/// Resolves a YouTube/Vimeo/Twitch URL into a direct playable stream URL, title, duration,
-/// and resolution via local `yt-dlp` so BlitzPlay Desktop plays natively with zero YouTube UI.
+/// Formats a video height in pixels into a clean badge (`8K`, `4K`, `1440p`, etc.).
+#[allow(dead_code)]
+pub fn format_height_label(height: u32) -> String {
+    if height >= 4320 {
+        "8K".to_string()
+    } else if height >= 2160 {
+        "4K".to_string()
+    } else {
+        format!("{height}p")
+    }
+}
+
+/// Combines separate adaptive video + audio URLs into an `mpv` length-prefixed EDL URI
+/// (`edl://%<vlen>%<video_url>;!new_stream;%<alen>%<audio_url>`) so `libmpv` plays
+/// 4K/8K 60fps HDR YouTube DASH streams with synced audio without URL escaping issues.
+#[allow(dead_code)]
+pub fn build_mpv_edl_av_uri(video_url: &str, audio_url: &str) -> String {
+    let v = video_url.trim();
+    let a = audio_url.trim();
+    format!("edl://%{}%{};!new_stream;%{}%{}", v.len(), v, a.len(), a)
+}
+
+/// Resolves a YouTube/Vimeo/Twitch URL into a direct playable stream URL (including
+/// adaptive 4K/8K video+audio via `mpv` EDL), title, duration, and resolution via local
+/// `yt-dlp` so BlitzPlay Desktop plays natively with zero YouTube UI.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn resolve_desktop_direct_stream(uri: &str) -> Result<ResolvedDesktopStream, String> {
     let mut candidates: Vec<std::path::PathBuf> = vec![std::path::PathBuf::from("yt-dlp")];
@@ -1140,7 +1165,7 @@ pub fn resolve_desktop_direct_stream(uri: &str) -> Result<ResolvedDesktopStream,
                 "--no-playlist",
                 "--no-warnings",
                 "-f",
-                "best[ext=mp4][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]/best",
+                "bestvideo[height<=4320]+bestaudio/best[height<=4320]/best",
                 "--print",
                 "%(title)s",
                 "--print",
@@ -1148,7 +1173,7 @@ pub fn resolve_desktop_direct_stream(uri: &str) -> Result<ResolvedDesktopStream,
                 "--print",
                 "%(height)s",
                 "--print",
-                "%(url)s",
+                "%(urls)s",
                 uri,
             ])
             .output();
@@ -1157,14 +1182,18 @@ pub fn resolve_desktop_direct_stream(uri: &str) -> Result<ResolvedDesktopStream,
             Ok(out) if out.status.success() => {
                 let stdout = String::from_utf8_lossy(&out.stdout);
                 let lines: Vec<&str> = stdout.lines().map(str::trim).collect();
-                let direct_url = lines
+                let urls: Vec<&str> = lines
                     .iter()
-                    .rev()
-                    .find(|l| l.starts_with("http://") || l.starts_with("https://"))
-                    .map(|s| (*s).to_string());
-                let Some(direct_url) = direct_url else {
-                    last_err = "yt-dlp returned no direct stream URL".to_string();
-                    continue;
+                    .copied()
+                    .filter(|l| l.starts_with("http://") || l.starts_with("https://"))
+                    .collect();
+                let direct_url = match urls.as_slice() {
+                    [] => {
+                        last_err = "yt-dlp returned no direct stream URL".to_string();
+                        continue;
+                    }
+                    [single] => (*single).to_string(),
+                    [video, audio, ..] => build_mpv_edl_av_uri(video, audio),
                 };
                 let title = lines
                     .first()
@@ -1180,7 +1209,7 @@ pub fn resolve_desktop_direct_stream(uri: &str) -> Result<ResolvedDesktopStream,
                     .get(2)
                     .and_then(|s| s.parse::<u32>().ok())
                     .filter(|h| *h > 0)
-                    .map(|h| format!("{h}p"));
+                    .map(format_height_label);
                 return Ok(ResolvedDesktopStream {
                     direct_url,
                     title,
@@ -1258,5 +1287,29 @@ mod tests {
             extract_json_string(oembed, "title").as_deref(),
             Some("China ranks every country \"Live\"")
         );
+    }
+}
+
+#[cfg(test)]
+mod desktop_edl_tests {
+    use super::*;
+
+    #[test]
+    fn builds_length_prefixed_mpv_edl_for_adaptive_8k_streams() {
+        let v = "https://rr1.googlevideo.com/videoplayback?itag=571&mime=video/mp4";
+        let a = "https://rr1.googlevideo.com/videoplayback?itag=251&mime=audio/webm";
+        let edl = build_mpv_edl_av_uri(v, a);
+        assert_eq!(
+            edl,
+            format!("edl://%{}%{};!new_stream;%{}%{}", v.len(), v, a.len(), a)
+        );
+    }
+
+    #[test]
+    fn formats_8k_4k_and_standard_height_labels() {
+        assert_eq!(format_height_label(4320), "8K");
+        assert_eq!(format_height_label(2160), "4K");
+        assert_eq!(format_height_label(1440), "1440p");
+        assert_eq!(format_height_label(1080), "1080p");
     }
 }

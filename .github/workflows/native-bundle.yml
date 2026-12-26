@@ -103,6 +103,15 @@ jobs:
           sudo apt-get install -y --no-install-recommends libmpv-dev libmpv2 || \
           sudo apt-get install -y --no-install-recommends libmpv-dev libmpv1
 
+      - name: Cache Homebrew downloads (macOS)
+        if: steps.filter.outputs.run == 'true' && runner.os == 'macOS' && (github.event_name == 'push' || inputs.with_mpv)
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/Homebrew
+          key: macos-brew-mpv-v1
+          restore-keys: |
+            macos-brew-mpv-
+
       - name: Install macOS libmpv
         if: steps.filter.outputs.run == 'true' && runner.os == 'macOS' && (github.event_name == 'push' || inputs.with_mpv)
         run: |
@@ -337,6 +346,16 @@ jobs:
         uses: DioxusLabs/dioxus-ci/actions/install-dioxus-cli@v0.1.0
         with:
           version: 0.8.0-alpha.4
+      - name: Cache Android Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: android-gradle-v1
+          restore-keys: |
+            android-gradle-
+
       - name: Setup JDK 17 for Android Gradle
         uses: actions/setup-java@v4
         with:
@@ -391,7 +410,7 @@ jobs:
       - name: Bundle iOS Simulator App (Blitz Native)
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
-          "$HOME/.cargo/bin/dx" bundle --platform ios --renderer native --features native --target aarch64-apple-ios-sim --release --out-dir dist/ios
+          "$HOME/.cargo/bin/dx" bundle --platform ios --renderer native --features native --target aarch64-apple-ios-sim --package-types ios --release --out-dir dist/ios
       - name: Upload iOS Artifact
         uses: actions/upload-artifact@v4
         with:

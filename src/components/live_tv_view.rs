@@ -1,16 +1,10 @@
-use crate::state::{play_item_at, use_player_state, MediaItem, MediaKind};
+use crate::state::{
+    current_epoch_secs, play_item_at, use_player_state, MediaItem, MediaKind, SavedStream,
+};
 use dioxus::prelude::*;
 use dioxus_blitzplay::PlayerContext;
 use dioxus_components::badge::{Badge, BadgeVariant};
 use dioxus_icons::lucide::{Globe, ListPlus, Play, Plus, Radio, Trash2};
-
-#[derive(Clone, PartialEq, Debug)]
-struct SavedStream {
-    id: String,
-    name: String,
-    url: String,
-    group: String,
-}
 
 fn is_live_stream_url(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
@@ -100,7 +94,7 @@ pub fn LiveTvView() -> Element {
     let mut stream_name = use_signal(String::new);
     let mut m3u_text = use_signal(String::new);
     let mut show_m3u_import = use_signal(|| false);
-    let mut saved_streams = use_signal(Vec::<SavedStream>::new);
+    let mut saved_streams = state.saved_streams;
 
     let mut play_url = move |url: String, label: Option<String>| {
         let trimmed = url.trim().to_string();
@@ -152,6 +146,7 @@ pub fn LiveTvView() -> Element {
                     kind: MediaKind::Video,
                     resolution: badge.to_string(),
                     source_uri: Some(trimmed.clone()),
+                    last_played_at: current_epoch_secs(),
                 });
                 (lib.len() - 1, id)
             }

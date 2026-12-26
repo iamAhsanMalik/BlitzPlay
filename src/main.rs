@@ -25,6 +25,7 @@ use dioxus_icons::lucide::{Upload, X};
 mod components;
 mod effects;
 mod state;
+mod storage;
 mod theme;
 mod web_media;
 
@@ -81,6 +82,37 @@ pub fn App() -> Element {
 fn AppShell() -> Element {
     let mut state = use_context_provider(PlayerState::new);
     let engine = use_player();
+
+    // Hydrate persisted state from IndexedDB on Web/WASM (native hydrates synchronously in PlayerState::new)
+    #[cfg(target_arch = "wasm32")]
+    let mut storage_ready = use_signal(|| false);
+    #[cfg(target_arch = "wasm32")]
+    use_future(move || async move {
+        if let Some(saved) = crate::storage::load_web_state().await {
+            state.apply_persisted_state(saved);
+        }
+        storage_ready.set(true);
+    });
+
+    // Persist library, Recent history, resume progress, saved streams, playlists, bookmarks & theme
+    #[cfg(not(test))]
+    use_effect(move || {
+        #[cfg(target_arch = "wasm32")]
+        if !(storage_ready)() {
+            return;
+        }
+        let snapshot = state.snapshot_persisted_state();
+        #[cfg(target_arch = "wasm32")]
+        {
+            spawn(async move {
+                crate::storage::save_web_state(snapshot).await;
+            });
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            crate::storage::save_native_state(&snapshot);
+        }
+    });
 
     // Track previous engine status to edge-trigger PlaybackStatus::Ended auto-advance cleanly
     let mut prev_status = use_signal(|| PlaybackStatus::Idle);

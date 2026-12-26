@@ -1,6 +1,7 @@
 use crate::effects::{EqPreset, SpatializerState, VideoEffectsState};
 use crate::theme::{AccentPreset, LayoutDir, ThemeMode};
 use dioxus::prelude::*;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum NavSection {
@@ -80,13 +81,13 @@ impl AspectMode {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum MediaKind {
     Video,
     Audio,
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct MediaItem {
     pub id: String,
     pub title: String,
@@ -100,9 +101,44 @@ pub struct MediaItem {
     pub resolution: String,
     /// Optional local filesystem path or remote stream URI playable by `libmpv`.
     pub source_uri: Option<String>,
+    /// Unix epoch timestamp (seconds) when this item was last played or opened.
+    #[serde(default)]
+    pub last_played_at: u64,
+}
+
+/// Returns the current Unix epoch timestamp in seconds across Native and Web.
+pub fn current_epoch_secs() -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        (js_sys::Date::now() / 1000.0).max(0.0) as u64
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    }
 }
 
 impl MediaItem {
+    /// Returns true if this item represents a remote network / YouTube / IPTV stream.
+    pub fn is_network_stream(&self) -> bool {
+        if let Some(uri) = self.source_uri.as_deref() {
+            let lower = uri.trim().to_ascii_lowercase();
+            if lower.starts_with("http://")
+                || lower.starts_with("https://")
+                || lower.starts_with("rtsp://")
+                || lower.starts_with("rtmp://")
+                || lower.starts_with("edl://")
+            {
+                return true;
+            }
+        }
+        self.id.starts_with("stream-item-")
+            || self.artist_or_studio.eq_ignore_ascii_case("YouTube")
+            || self.artist_or_studio.eq_ignore_ascii_case("Network")
+    }
     /// Converts `source_uri` into a `dioxus_blitzplay::core::MediaSource` if present.
     pub fn to_media_source(&self) -> Option<dioxus_blitzplay::core::MediaSource> {
         let uri = self.source_uri.as_deref()?.trim();
@@ -192,6 +228,7 @@ pub fn classify_local_file(path_or_name: &str) -> LocalFileAction {
             format!("{ext} Local")
         },
         source_uri: Some(trimmed.to_string()),
+        last_played_at: 0,
     })
 }
 
@@ -221,7 +258,7 @@ impl RepeatMode {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct BookmarkItem {
     pub label: String,
     pub time_secs: u32,
@@ -425,12 +462,150 @@ impl Default for SettingsState {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct PlaylistEntry {
     pub id: String,
     pub name: String,
     pub description: String,
     pub item_ids: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct SavedStream {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub group: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SmartPlaylist {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub item_ids: Vec<String>,
+}
+
+/// Computes dynamic auto-organized smart playlists from the current library.
+pub fn compute_smart_playlists(library: &[MediaItem]) -> Vec<SmartPlaylist> {
+    let mut continue_watching: Vec<(u64, String)> = library
+        .iter()
+        .filter(|m| m.resume_pct > 1.0 && m.resume_pct < 95.0 && !m.watched)
+        .map(|m| (m.last_played_at, m.id.clone()))
+        .collect();
+    continue_watching.sort_by_key(|a| std::cmp::Reverse(a.0));
+
+    let mut recently_played: Vec<(u64, String)> = library
+        .iter()
+        .filter(|m| m.last_played_at > 0 || m.resume_pct > 0.0 || m.watched)
+        .map(|m| (m.last_played_at, m.id.clone()))
+        .collect();
+    recently_played.sort_by_key(|a| std::cmp::Reverse(a.0));
+
+    let network_ids: Vec<String> = library
+        .iter()
+        .filter(|m| m.is_network_stream())
+        .map(|m| m.id.clone())
+        .collect();
+
+    let local_video_ids: Vec<String> = library
+        .iter()
+        .filter(|m| m.kind == MediaKind::Video && !m.is_network_stream())
+        .map(|m| m.id.clone())
+        .collect();
+
+    let audio_ids: Vec<String> = library
+        .iter()
+        .filter(|m| m.kind == MediaKind::Audio)
+        .map(|m| m.id.clone())
+        .collect();
+
+    let unwatched_ids: Vec<String> = library
+        .iter()
+        .filter(|m| !m.watched && m.resume_pct <= 1.0)
+        .map(|m| m.id.clone())
+        .collect();
+
+    vec![
+        SmartPlaylist {
+            id: "smart-continue",
+            name: "Continue Watching",
+            description: "In-progress videos and streams ready to resume",
+            item_ids: continue_watching.into_iter().map(|(_, id)| id).collect(),
+        },
+        SmartPlaylist {
+            id: "smart-recent",
+            name: "Recently Played",
+            description: "Latest local files and network streams in chronological order",
+            item_ids: recently_played.into_iter().map(|(_, id)| id).collect(),
+        },
+        SmartPlaylist {
+            id: "smart-network",
+            name: "YouTube & Network",
+            description: "All YouTube videos, HLS/DASH streams, and IPTV links",
+            item_ids: network_ids,
+        },
+        SmartPlaylist {
+            id: "smart-local-videos",
+            name: "Local Videos",
+            description: "Videos opened from your local device",
+            item_ids: local_video_ids,
+        },
+        SmartPlaylist {
+            id: "smart-audio",
+            name: "Music & Audio",
+            description: "All FLAC, MP3, Opus, and audio tracks in your library",
+            item_ids: audio_ids,
+        },
+        SmartPlaylist {
+            id: "smart-unwatched",
+            name: "Unwatched",
+            description: "Queued items you have not started yet",
+            item_ids: unwatched_ids,
+        },
+    ]
+}
+
+/// Auto-organizes the current library into reusable grouped custom playlists
+/// (updating existing auto-organized playlists in-place without duplicating).
+pub fn auto_organize_playlists(mut state: PlayerState) -> usize {
+    let library = state.library.read().clone();
+    if library.is_empty() {
+        state.show_osd(
+            "Playlists",
+            "Add local files or streams first to auto-organize",
+        );
+        return 0;
+    }
+
+    let smart = compute_smart_playlists(&library);
+    let mut created_or_updated = 0usize;
+    {
+        let mut playlists = state.playlists.write();
+        for group in smart {
+            if group.item_ids.is_empty() {
+                continue;
+            }
+            let auto_id = format!("auto-{}", group.id);
+            let entry = PlaylistEntry {
+                id: auto_id.clone(),
+                name: format!("Auto: {}", group.name),
+                description: group.description.to_string(),
+                item_ids: group.item_ids,
+            };
+            if let Some(existing) = playlists.iter_mut().find(|p| p.id == auto_id) {
+                *existing = entry;
+            } else {
+                playlists.push(entry);
+            }
+            created_or_updated += 1;
+        }
+    }
+    state.show_osd(
+        "Playlists",
+        format!("Auto-organized {created_or_updated} playlists"),
+    );
+    created_or_updated
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -783,6 +958,7 @@ pub struct PlayerState {
     pub customize_open: Signal<bool>,
     pub onboarding_open: Signal<bool>,
     pub playlists: Signal<Vec<PlaylistEntry>>,
+    pub saved_streams: Signal<Vec<SavedStream>>,
     pub pinned_folders: Signal<Vec<String>>,
     pub active_folder: Signal<String>,
     pub stage_visible: Signal<bool>,
@@ -806,7 +982,8 @@ pub struct PlayerState {
 
 impl PlayerState {
     pub fn new() -> Self {
-        Self {
+        #[allow(unused_mut)]
+        let mut state = Self {
             theme_mode: Signal::new(ThemeMode::Dark),
             accent_preset: Signal::new(AccentPreset::VlcOrange),
             layout_dir: Signal::new(LayoutDir::Ltr),
@@ -853,6 +1030,7 @@ impl PlayerState {
             customize_open: Signal::new(false),
             onboarding_open: Signal::new(false),
             playlists: Signal::new(Vec::new()),
+            saved_streams: Signal::new(Vec::new()),
             pinned_folders: Signal::new(Vec::new()),
             active_folder: Signal::new(String::new()),
             stage_visible: Signal::new(false),
@@ -872,6 +1050,67 @@ impl PlayerState {
             last_nonzero_vol: Signal::new(100.0),
             audio_delay_ms: Signal::new(0),
             sleep_timer_remaining_secs: Signal::new(None),
+        };
+        #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+        {
+            if let Some(saved) = crate::storage::load_native_state() {
+                state.apply_persisted_state(saved);
+            }
+        }
+        state
+    }
+
+    #[allow(dead_code)]
+    pub fn snapshot_persisted_state(&self) -> crate::storage::PersistedAppState {
+        crate::storage::PersistedAppState {
+            version: crate::storage::PERSISTED_SCHEMA_VERSION,
+            library: self.library.read().clone(),
+            playlists: self.playlists.read().clone(),
+            saved_streams: self.saved_streams.read().clone(),
+            bookmarks: self.bookmarks.read().clone(),
+            volume_pct: (self.volume_pct)(),
+            playback_speed: (self.playback_speed)(),
+            theme_mode: (self.theme_mode)().as_attr().to_string(),
+            accent_preset: (self.accent_preset)().as_attr().to_string(),
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn apply_persisted_state(&mut self, saved: crate::storage::PersistedAppState) {
+        if !saved.library.is_empty() {
+            self.library.set(saved.library);
+        }
+        if !saved.playlists.is_empty() {
+            self.playlists.set(saved.playlists);
+        }
+        if !saved.saved_streams.is_empty() {
+            self.saved_streams.set(saved.saved_streams);
+        }
+        if !saved.bookmarks.is_empty() {
+            self.bookmarks.set(saved.bookmarks);
+        }
+        if saved.volume_pct.is_finite() {
+            let v = saved.volume_pct.clamp(0.0, 200.0);
+            self.volume_pct.set(v);
+            if v > 0.1 {
+                self.last_nonzero_vol.set(v);
+            }
+        }
+        if saved.playback_speed.is_finite() {
+            self.playback_speed
+                .set(saved.playback_speed.clamp(0.25, 4.0));
+        }
+        if let Some(mode) = ThemeMode::ALL
+            .into_iter()
+            .find(|m| m.as_attr() == saved.theme_mode.as_str())
+        {
+            self.theme_mode.set(mode);
+        }
+        if let Some(accent) = AccentPreset::ALL
+            .into_iter()
+            .find(|a| a.as_attr() == saved.accent_preset.as_str())
+        {
+            self.accent_preset.set(accent);
         }
     }
 
@@ -924,9 +1163,17 @@ impl PlayerState {
             .is_some_and(|(m, _)| m.kind == MediaKind::Video);
 
         if added_media > 0 {
+            let now = if self.settings.read().save_recent_history {
+                current_epoch_secs()
+            } else {
+                0
+            };
             // Insert in reverse so the first selected file lands at index 0.
             let mut lib = self.library.write();
-            for (item, _) in media_items.into_iter().rev() {
+            for (mut item, _) in media_items.into_iter().rev() {
+                if now > 0 {
+                    item.last_played_at = now;
+                }
                 lib.insert(0, item);
             }
             drop(lib);
@@ -1346,6 +1593,13 @@ pub fn play_item_at(
     let start_pos = seek_secs.or(auto_resume).unwrap_or(0.0).max(0.0);
     let should_play = !(start_paused && seek_secs.is_none());
 
+    if state.settings.read().save_recent_history {
+        let now = current_epoch_secs();
+        if let Some(entry) = state.library.write().get_mut(safe_idx) {
+            entry.last_played_at = now;
+        }
+    }
+
     crate::web_media::reset_yt_bridge();
     state.active_index.set(safe_idx);
     state.position_secs.set(start_pos);
@@ -1732,6 +1986,7 @@ impl MediaItem {
             source_uri: None,
             resume_pct: 0.0,
             watched: false,
+            last_played_at: 0,
         }
     }
 }
@@ -1751,6 +2006,7 @@ fn sample_library() -> Vec<MediaItem> {
             kind: MediaKind::Video,
             resolution: "4K HDR".to_string(),
             source_uri: None,
+            last_played_at: 0,
         },
         MediaItem {
             id: "big-buck-bunny".to_string(),
@@ -1764,6 +2020,7 @@ fn sample_library() -> Vec<MediaItem> {
             kind: MediaKind::Video,
             resolution: "1080p60".to_string(),
             source_uri: None,
+            last_played_at: 0,
         },
         MediaItem {
             id: "tears-of-steel".to_string(),
@@ -1777,6 +2034,7 @@ fn sample_library() -> Vec<MediaItem> {
             kind: MediaKind::Video,
             resolution: "4K".to_string(),
             source_uri: None,
+            last_played_at: 0,
         },
         MediaItem {
             id: "cosmos-laundromat".to_string(),
@@ -1792,6 +2050,7 @@ fn sample_library() -> Vec<MediaItem> {
             kind: MediaKind::Video,
             resolution: "4K DV".to_string(),
             source_uri: None,
+            last_played_at: 0,
         },
         MediaItem {
             id: "spring-open-movie".to_string(),
@@ -1805,6 +2064,7 @@ fn sample_library() -> Vec<MediaItem> {
             kind: MediaKind::Video,
             resolution: "4K60".to_string(),
             source_uri: None,
+            last_played_at: 0,
         },
         MediaItem {
             id: "midnight-synth".to_string(),
@@ -1818,6 +2078,7 @@ fn sample_library() -> Vec<MediaItem> {
             kind: MediaKind::Audio,
             resolution: "24-bit FLAC".to_string(),
             source_uri: None,
+            last_played_at: 0,
         },
         MediaItem {
             id: "lofi-rain".to_string(),
@@ -1831,6 +2092,7 @@ fn sample_library() -> Vec<MediaItem> {
             kind: MediaKind::Audio,
             resolution: "96kHz FLAC".to_string(),
             source_uri: None,
+            last_played_at: 0,
         },
         MediaItem {
             id: "acoustic-dawn".to_string(),
@@ -1844,6 +2106,7 @@ fn sample_library() -> Vec<MediaItem> {
             kind: MediaKind::Audio,
             resolution: "Opus Hi-Fi".to_string(),
             source_uri: None,
+            last_played_at: 0,
         },
         MediaItem {
             id: "tokyo-tape".to_string(),
@@ -1857,6 +2120,7 @@ fn sample_library() -> Vec<MediaItem> {
             kind: MediaKind::Audio,
             resolution: "24-bit FLAC".to_string(),
             source_uri: None,
+            last_played_at: 0,
         },
         MediaItem {
             id: "analog-horizon".to_string(),
@@ -1870,6 +2134,7 @@ fn sample_library() -> Vec<MediaItem> {
             kind: MediaKind::Audio,
             resolution: "96kHz FLAC".to_string(),
             source_uri: None,
+            last_played_at: 0,
         },
     ]
 }
@@ -1985,5 +2250,43 @@ mod playback_source_tests {
         assert_eq!(bands[0].freq, "31 Hz");
         assert_eq!(bands[9].freq, "16 kHz");
         assert!(bands.iter().all(|b| b.gain_db == 0.0));
+    }
+}
+
+#[cfg(test)]
+mod smart_playlist_tests {
+    use super::*;
+
+    #[test]
+    fn compute_smart_playlists_groups_continue_recent_network_local_and_audio() {
+        let mut items = sample_library();
+        items[0].last_played_at = 200; // sintel, resume 64%
+        items[1].last_played_at = 300; // big-buck-bunny, resume 28%
+        items.push(MediaItem {
+            id: "stream-item-1".to_string(),
+            title: "Peru 8K HDR".to_string(),
+            subtitle: "YouTube".to_string(),
+            artist_or_studio: "YouTube".to_string(),
+            codec: "Direct Stream".to_string(),
+            duration_secs: 320,
+            resume_pct: 12.0,
+            watched: false,
+            kind: MediaKind::Video,
+            resolution: "8K".to_string(),
+            source_uri: Some("https://www.youtube.com/watch?v=abc12345".to_string()),
+            last_played_at: 500,
+        });
+
+        let smart = compute_smart_playlists(&items);
+        let recent = smart.iter().find(|p| p.id == "smart-recent").unwrap();
+        assert_eq!(recent.item_ids[0], "stream-item-1");
+        assert_eq!(recent.item_ids[1], "big-buck-bunny");
+        assert_eq!(recent.item_ids[2], "sintel");
+
+        let net = smart.iter().find(|p| p.id == "smart-network").unwrap();
+        assert_eq!(net.item_ids, vec!["stream-item-1".to_string()]);
+
+        let audio = smart.iter().find(|p| p.id == "smart-audio").unwrap();
+        assert_eq!(audio.item_ids.len(), 5);
     }
 }
