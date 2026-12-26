@@ -1,6 +1,7 @@
 //! In-app BlitzPlay player updater — checks GitHub Releases (`v*` semver releases
 //! and rolling `nightly` builds), surfaces an "Update Player" prompt in the UI,
-//! and downloads/launches the right OS installer in one click (zero extra crates).
+//! streams live download progress, remembers installed releases so updates don't
+//! re-prompt after restarting, and launches the OS installer in one click.
 
 use serde::Deserialize;
 
@@ -16,6 +17,23 @@ pub struct UpdateInfo {
     pub release_url: String,
     pub download_url: String,
     pub asset_name: String,
+    pub remote_updated_at: String,
+    pub asset_size_bytes: u64,
+}
+
+impl UpdateInfo {
+    pub fn release_marker(&self) -> String {
+        format!("{}|{}", self.tag_name, self.remote_updated_at)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpdateDownloadProgress {
+    #[allow(dead_code)]
+    pub label: String,
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+    pub percent: u8,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -24,7 +42,7 @@ pub enum UpdateCheckState {
     Idle,
     Checking,
     Available(UpdateInfo),
-    Downloading(String),
+    Downloading(UpdateDownloadProgress),
     ReadyToInstall(String),
     UpToDate,
     Error(String),
@@ -53,6 +71,8 @@ struct GhAsset {
     browser_download_url: String,
     #[serde(default)]
     updated_at: Option<String>,
+    #[serde(default)]
+    size: u64,
 }
 
 /// Parses a `major.minor.patch` semver tuple from strings like `"v0.2.0"` or `"0.1.0-alpha.1"`.
@@ -146,11 +166,46 @@ fn current_exe_mtime_secs() -> Option<u64> {
         .map(|d| d.as_secs())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn installed_release_marker_path() -> Option<std::path::PathBuf> {
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok()?;
+    Some(
+        std::path::PathBuf::from(home)
+            .join(".blitzplay")
+            .join("installed_release.txt"),
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_installed_release_marker() -> Option<String> {
+    let path = installed_release_marker_path()?;
+    let raw = std::fs::read_to_string(path).ok()?;
+    let trimmed = raw.trim().to_string();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_installed_release_marker(info: &UpdateInfo) {
+    if let Some(path) = installed_release_marker_path() {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, info.release_marker());
+    }
+}
+
 /// Parses the GitHub Releases JSON array and returns `Some(UpdateInfo)` if an update is available.
 pub fn parse_releases_json(
     json: &str,
     current_version: &str,
     local_exe_mtime_secs: Option<u64>,
+    installed_marker: Option<&str>,
     os: &str,
 ) -> Result<Option<UpdateInfo>, String> {
     let releases: Vec<GhRelease> =
@@ -159,21 +214,31 @@ pub fn parse_releases_json(
     // 1. Prefer any non-draft stable release with a higher semver than CURRENT_VERSION.
     for rel in releases.iter().filter(|r| !r.draft && !r.prerelease) {
         if is_newer_semver(current_version, &rel.tag_name) {
-            return Ok(Some(build_update_info(rel, os)));
+            let info = build_update_info(rel, os);
+            if installed_marker == Some(info.release_marker().as_str()) {
+                continue;
+            }
+            return Ok(Some(info));
         }
     }
 
-    // 2. Also detect newer rolling `nightly` builds when local exe mtime is older by > 5 min.
+    // 2. Also detect newer rolling `nightly` builds when local exe mtime is older by > 30 min
+    // (30 min tolerance avoids re-prompting right after installing a CI build whose exe mtime
+    // was recorded during compile before NSIS packaging & upload finished).
     if let Some(local_ts) = local_exe_mtime_secs {
         for rel in releases.iter().filter(|r| !r.draft) {
+            let info = build_update_info(rel, os);
+            if installed_marker == Some(info.release_marker().as_str()) {
+                continue;
+            }
             let asset = pick_asset_for_os(&rel.assets, os);
             let remote_ts = asset
                 .and_then(|a| a.updated_at.as_deref())
                 .or(rel.published_at.as_deref())
                 .and_then(parse_iso8601_utc);
             if let Some(rts) = remote_ts {
-                if rts > local_ts.saturating_add(300) {
-                    return Ok(Some(build_update_info(rel, os)));
+                if rts > local_ts.saturating_add(1800) {
+                    return Ok(Some(info));
                 }
             }
         }
@@ -188,10 +253,24 @@ fn build_update_info(rel: &GhRelease, os: &str) -> UpdateInfo {
     } else {
         rel.html_url.clone()
     };
-    let (download_url, asset_name) = match pick_asset_for_os(&rel.assets, os) {
-        Some(a) => (a.browser_download_url.clone(), a.name.clone()),
-        None => (release_url.clone(), String::new()),
-    };
+    let (download_url, asset_name, remote_updated_at, asset_size_bytes) =
+        match pick_asset_for_os(&rel.assets, os) {
+            Some(a) => (
+                a.browser_download_url.clone(),
+                a.name.clone(),
+                a.updated_at
+                    .clone()
+                    .or_else(|| rel.published_at.clone())
+                    .unwrap_or_default(),
+                a.size,
+            ),
+            None => (
+                release_url.clone(),
+                String::new(),
+                rel.published_at.clone().unwrap_or_default(),
+                0,
+            ),
+        };
     let version_label = rel
         .name
         .as_deref()
@@ -205,6 +284,8 @@ fn build_update_info(rel: &GhRelease, os: &str) -> UpdateInfo {
         release_url,
         download_url,
         asset_name,
+        remote_updated_at,
+        asset_size_bytes,
     }
 }
 
@@ -240,25 +321,33 @@ pub fn check_for_update_blocking() -> Result<Option<UpdateInfo>, String> {
         });
     }
     let body = String::from_utf8_lossy(&output.stdout);
+    let marker = read_installed_release_marker();
     parse_releases_json(
         &body,
         CURRENT_VERSION,
         current_exe_mtime_secs(),
+        marker.as_deref(),
         current_target_os(),
     )
 }
 
-/// Downloads the OS installer to the user's Downloads folder and launches it (or opens the release URL).
+/// Downloads the OS installer to the user's Downloads folder with live byte progress,
+/// persists the installed release marker, and launches the installer.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn download_and_launch_update_blocking(info: &UpdateInfo) -> Result<String, String> {
+pub fn download_and_launch_update_with_progress(
+    info: &UpdateInfo,
+    on_progress: impl Fn(u64, u64, u8),
+) -> Result<String, String> {
     if info.asset_name.is_empty() || info.download_url == info.release_url {
         open_target_in_os(&info.release_url)?;
+        write_installed_release_marker(info);
         return Ok(format!("Opened {}", info.release_url));
     }
 
     let downloads_dir = crate::state::expand_tilde_path("~/Downloads");
     let _ = std::fs::create_dir_all(&downloads_dir);
     let dest = downloads_dir.join(&info.asset_name);
+    let _ = std::fs::remove_file(&dest);
 
     let mut cmd = std::process::Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
     cmd.args([
@@ -277,9 +366,34 @@ pub fn download_and_launch_update_blocking(info: &UpdateInfo) -> Result<String, 
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let status = cmd.status();
+
+    let total = info.asset_size_bytes;
+    let Ok(mut child) = cmd.spawn() else {
+        open_target_in_os(&info.download_url)?;
+        return Ok("Opened installer download in browser".to_string());
+    };
+
+    let status = loop {
+        let downloaded = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
+        let pct = if total > 0 {
+            ((downloaded as f64 / total as f64) * 100.0).clamp(0.0, 99.0) as u8
+        } else {
+            0
+        };
+        on_progress(downloaded, total, pct);
+
+        match child.try_wait() {
+            Ok(Some(st)) => break Ok(st),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(200)),
+            Err(e) => break Err(e),
+        }
+    };
+
     match status {
         Ok(st) if st.success() && dest.is_file() => {
+            let final_len = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(total);
+            on_progress(final_len, final_len.max(total), 100);
+            write_installed_release_marker(info);
             let dest_str = dest.to_string_lossy().to_string();
             let _ = open_target_in_os(&dest_str);
             Ok(dest_str)
@@ -336,7 +450,7 @@ pub async fn check_for_update_web() -> Result<Option<UpdateInfo>, String> {
     let body = text_val
         .as_string()
         .ok_or_else(|| "Empty release feed".to_string())?;
-    parse_releases_json(&body, CURRENT_VERSION, None, current_target_os())
+    parse_releases_json(&body, CURRENT_VERSION, None, None, current_target_os())
 }
 
 #[cfg(test)]
@@ -366,33 +480,37 @@ mod tests {
                 "assets": [
                     {
                         "name": "blitzplay_0.2.0_x64.msi",
-                        "browser_download_url": "https://example.com/blitzplay_0.2.0_x64.msi"
+                        "browser_download_url": "https://example.com/blitzplay_0.2.0_x64.msi",
+                        "size": 60000000
                     },
                     {
                         "name": "blitzplay_0.2.0_x64-setup.exe",
-                        "browser_download_url": "https://example.com/blitzplay_0.2.0_x64-setup.exe"
+                        "browser_download_url": "https://example.com/blitzplay_0.2.0_x64-setup.exe",
+                        "size": 58000000
                     },
                     {
                         "name": "blitzplay_0.2.0_amd64.AppImage",
-                        "browser_download_url": "https://example.com/blitzplay_0.2.0_amd64.AppImage"
+                        "browser_download_url": "https://example.com/blitzplay_0.2.0_amd64.AppImage",
+                        "size": 55000000
                     }
                 ]
             }
         ]"#;
-        let win = parse_releases_json(json, "0.1.0", None, "windows")
+        let win = parse_releases_json(json, "0.1.0", None, None, "windows")
             .unwrap()
             .expect("should find v0.2.0 update");
         assert_eq!(win.asset_name, "blitzplay_0.2.0_x64-setup.exe");
         assert_eq!(win.tag_name, "v0.2.0");
+        assert_eq!(win.asset_size_bytes, 58_000_000);
 
-        let linux = parse_releases_json(json, "0.1.0", None, "linux")
+        let linux = parse_releases_json(json, "0.1.0", None, None, "linux")
             .unwrap()
             .expect("should find linux update");
         assert_eq!(linux.asset_name, "blitzplay_0.2.0_amd64.AppImage");
     }
 
     #[test]
-    fn detects_newer_nightly_build_via_timestamp() {
+    fn detects_newer_nightly_build_and_skips_installed_marker() {
         let json = r#"[
             {
                 "tag_name": "nightly",
@@ -405,18 +523,33 @@ mod tests {
                     {
                         "name": "blitzplay_0.1.0_x64-setup.exe",
                         "browser_download_url": "https://example.com/setup.exe",
-                        "updated_at": "2026-12-26T12:05:00Z"
+                        "updated_at": "2026-12-26T12:05:00Z",
+                        "size": 57000000
                     }
                 ]
             }
         ]"#;
         let older_exe = parse_iso8601_utc("2026-12-25T12:00:00Z");
-        let newer_exe = parse_iso8601_utc("2026-12-26T12:06:00Z");
-        assert!(parse_releases_json(json, "0.1.0", older_exe, "windows")
+        let recent_ci_exe = parse_iso8601_utc("2026-12-26T11:50:00Z");
+        let found = parse_releases_json(json, "0.1.0", older_exe, None, "windows")
             .unwrap()
-            .is_some());
-        assert!(parse_releases_json(json, "0.1.0", newer_exe, "windows")
-            .unwrap()
-            .is_none());
+            .expect("older exe should detect update");
+        assert_eq!(found.release_marker(), "nightly|2026-12-26T12:05:00Z");
+        // Same release already installed -> must NOT re-prompt
+        assert!(parse_releases_json(
+            json,
+            "0.1.0",
+            older_exe,
+            Some(&found.release_marker()),
+            "windows"
+        )
+        .unwrap()
+        .is_none());
+        // Fresh CI build within 30 min -> must NOT re-prompt
+        assert!(
+            parse_releases_json(json, "0.1.0", recent_ci_exe, None, "windows")
+                .unwrap()
+                .is_none()
+        );
     }
 }

@@ -173,9 +173,12 @@ jobs:
           # Bundle official yt-dlp.exe and ffmpeg.exe next to blitzplay.exe for instant YouTube 4K/8K playback & muxing
           Write-Host "Downloading yt-dlp.exe..."
           Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "yt-dlp.exe"
-          Write-Host "Downloading ffmpeg.exe (BtbN win64-gpl)..."
+          Write-Host "Downloading lean ffmpeg.exe (BtbN win64-lgpl)..."
           $ffRelease = Invoke-RestMethod -Uri "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest" -Headers $headers
-          $ffAsset = $ffRelease.assets | Where-Object { $_.name -match '^ffmpeg-master-latest-win64-gpl\.zip$' } | Select-Object -First 1
+          $ffAsset = $ffRelease.assets | Where-Object { $_.name -match '^ffmpeg-master-latest-win64-lgpl\.zip$' } | Select-Object -First 1
+          if (-not $ffAsset) {
+            $ffAsset = $ffRelease.assets | Where-Object { $_.name -match '^ffmpeg-master-latest-win64-gpl\.zip$' } | Select-Object -First 1
+          }
           if (-not $ffAsset) {
             $ffAsset = $ffRelease.assets | Where-Object { $_.name -match 'win64-gpl\.zip$' -and $_.name -notmatch 'shared' } | Select-Object -First 1
           }

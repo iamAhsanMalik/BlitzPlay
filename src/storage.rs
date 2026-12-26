@@ -312,6 +312,7 @@ mod tests {
                     resolution: "8K".to_string(),
                     source_uri: Some("https://www.youtube.com/watch?v=abc12345".to_string()),
                     last_played_at: 1_766_700_000,
+                    thumbnail_url: None,
                 },
                 MediaItem {
                     id: "blob-1".to_string(),
@@ -326,6 +327,7 @@ mod tests {
                     resolution: "HTML5".to_string(),
                     source_uri: Some("blob:https://example.org/temp-123".to_string()),
                     last_played_at: 1_766_700_100,
+                    thumbnail_url: None,
                 },
             ],
             playlists: vec![PlaylistEntry {
