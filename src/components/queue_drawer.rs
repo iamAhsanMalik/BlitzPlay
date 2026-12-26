@@ -167,14 +167,6 @@ pub fn QueueDrawer() -> Element {
                     strong { class: "vlc-drawer-title", "Playlist & Nav" }
                     Badge { variant: BadgeVariant::Secondary, "{total_items}" }
                 }
-                button {
-                    class: "vlc-icon-btn",
-                    r#type: "button",
-                    aria_label: "Close Playback panel",
-                    title: "Close panel",
-                    onclick: move |_| state.queue_open.set(false),
-                    X { size: "15px" }
-                }
             }
 
             Tabs { default_value: "queue".to_string(),
@@ -209,76 +201,80 @@ pub fn QueueDrawer() -> Element {
                             }
                         }
 
-                        div { class: "vlc-drawer-toolbar",
-                            div { style: "display: flex; gap: 4px; flex-wrap: wrap;",
-                                button {
-                                    r#type: "button",
-                                    class: if shuffle { "vlc-mini-btn vlc-chip-active" } else { "vlc-mini-btn" },
-                                    title: "Shuffle playback",
-                                    onclick: move |_| state.queue_shuffle.toggle(),
-                                    Shuffle { size: "11px" }
-                                    span { "Shuffle" }
+                        div { class: "vlc-drawer-toolbar vlc-queue-toolbar",
+                            button {
+                                r#type: "button",
+                                class: if shuffle { "vlc-mini-btn vlc-chip-active" } else { "vlc-mini-btn" },
+                                title: "Shuffle playback",
+                                onclick: move |_| state.queue_shuffle.toggle(),
+                                Shuffle { size: "11px" }
+                                span { "Shuffle" }
+                            }
+                            button {
+                                r#type: "button",
+                                class: if repeat != RepeatMode::Off { "vlc-mini-btn vlc-chip-active" } else { "vlc-mini-btn" },
+                                title: "{repeat.label()}",
+                                onclick: move |_| {
+                                    let next = (state.repeat_mode)().next();
+                                    state.repeat_mode.set(next);
+                                    if let Some(eng) = engine {
+                                        eng.cycle_repeat();
+                                    }
+                                },
+                                Repeat { size: "11px" }
+                                span {
+                                    match repeat {
+                                        RepeatMode::Off => "Repeat",
+                                        RepeatMode::One => "Rep 1",
+                                        RepeatMode::All => "Rep All",
+                                    }
                                 }
-                                button {
-                                    r#type: "button",
-                                    class: if repeat != RepeatMode::Off { "vlc-mini-btn vlc-chip-active" } else { "vlc-mini-btn" },
-                                    title: "Cycle repeat mode",
-                                    onclick: move |_| {
-                                        let next = (state.repeat_mode)().next();
-                                        state.repeat_mode.set(next);
-                                        if let Some(eng) = engine {
-                                            eng.cycle_repeat();
+                            }
+                            button {
+                                r#type: "button",
+                                class: if (sort_mode)() != QueueSort::Custom { "vlc-mini-btn vlc-chip-active" } else { "vlc-mini-btn" },
+                                title: "Sort playlist by title or duration",
+                                onclick: move |_| {
+                                    let next = match (sort_mode)() {
+                                        QueueSort::Custom => QueueSort::Title,
+                                        QueueSort::Title => QueueSort::Duration,
+                                        QueueSort::Duration => QueueSort::Title,
+                                    };
+                                    sort_mode.set(next);
+                                    let active_id = state.current_item().id.clone();
+                                    {
+                                        let mut lib = state.library.write();
+                                        match next {
+                                            QueueSort::Title => lib.sort_by_key(|a| a.title.to_lowercase()),
+                                            QueueSort::Duration => lib.sort_by_key(|a| std::cmp::Reverse(a.duration_secs)),
+                                            QueueSort::Custom => {}
                                         }
-                                    },
-                                    Repeat { size: "11px" }
-                                    span { "{repeat.label()}" }
-                                }
-                                button {
-                                    r#type: "button",
-                                    class: if (sort_mode)() != QueueSort::Custom { "vlc-mini-btn vlc-chip-active" } else { "vlc-mini-btn" },
-                                    title: "Sort playlist by title or duration",
-                                    onclick: move |_| {
-                                        let next = match (sort_mode)() {
-                                            QueueSort::Custom => QueueSort::Title,
-                                            QueueSort::Title => QueueSort::Duration,
-                                            QueueSort::Duration => QueueSort::Title,
-                                        };
-                                        sort_mode.set(next);
-                                        let active_id = state.current_item().id.clone();
-                                        {
-                                            let mut lib = state.library.write();
-                                            match next {
-                                                QueueSort::Title => lib.sort_by_key(|a| a.title.to_lowercase()),
-                                                QueueSort::Duration => lib.sort_by_key(|a| std::cmp::Reverse(a.duration_secs)),
-                                                QueueSort::Custom => {}
-                                            }
-                                            if let Some(new_idx) = lib.iter().position(|x| x.id == active_id) {
-                                                state.active_index.set(new_idx);
-                                            }
+                                        if let Some(new_idx) = lib.iter().position(|x| x.id == active_id) {
+                                            state.active_index.set(new_idx);
                                         }
-                                        state.show_osd(
-                                            "Queue",
-                                            match next {
-                                                QueueSort::Title => "Sorted A–Z",
-                                                QueueSort::Duration => "Sorted by duration",
-                                                QueueSort::Custom => "Custom order",
-                                            },
-                                        );
-                                    },
-                                    ArrowUpDown { size: "11px" }
-                                    span {
-                                        match (sort_mode)() {
-                                            QueueSort::Title => "A–Z",
-                                            QueueSort::Duration => "Length",
-                                            QueueSort::Custom => "Sort",
-                                        }
+                                    }
+                                    state.show_osd(
+                                        "Queue",
+                                        match next {
+                                            QueueSort::Title => "Sorted A–Z",
+                                            QueueSort::Duration => "Sorted by duration",
+                                            QueueSort::Custom => "Custom order",
+                                        },
+                                    );
+                                },
+                                ArrowUpDown { size: "11px" }
+                                span {
+                                    match (sort_mode)() {
+                                        QueueSort::Title => "A–Z",
+                                        QueueSort::Duration => "Len",
+                                        QueueSort::Custom => "Sort",
                                     }
                                 }
                             }
                             if total_items > 0 {
                                 button {
                                     r#type: "button",
-                                    class: "vlc-mini-btn",
+                                    class: "vlc-mini-btn vlc-queue-clear-btn",
                                     title: "Clear playlist",
                                     onclick: move |_| {
                                         state.library.write().clear();

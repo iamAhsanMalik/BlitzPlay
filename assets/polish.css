@@ -1331,3 +1331,69 @@
   padding: 0 14px;
   white-space: nowrap;
 }
+
+/* Queue Drawer: remove dead scrollbar gutter, strip nested TabContent card box, single-border search, single-row toolbar */
+.vlc-root .vlc-drawer {
+  overflow-y: hidden !important;
+  padding: 12px !important;
+}
+
+.vlc-root .vlc-drawer .dx-tabs-list {
+  width: 100% !important;
+}
+
+.vlc-root .vlc-drawer [data-variant="default"] .dx-tabs-content,
+.vlc-root .vlc-drawer [data-variant="default"] .dx-tabs-content-themed,
+.vlc-root .vlc-drawer .dx-tabs-content,
+.vlc-root .vlc-drawer .dx-tabs-content-themed,
+.vlc-root .vlc-drawer [role="tabpanel"] {
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.vlc-root .vlc-drawer .vlc-pot-search {
+  width: 100%;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--vlc-border);
+  border-radius: var(--vlc-r-sm);
+  background: var(--vlc-bg-deep);
+}
+
+.vlc-root .vlc-drawer .vlc-pot-search-input {
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+}
+
+.vlc-root .vlc-drawer .vlc-queue-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  gap: 4px;
+  width: 100%;
+}
+
+.vlc-root .vlc-drawer .vlc-queue-toolbar .vlc-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 7px;
+  font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.vlc-root .vlc-drawer .vlc-queue-toolbar .vlc-queue-clear-btn {
+  margin-inline-start: auto;
+}
