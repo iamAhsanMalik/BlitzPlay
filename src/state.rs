@@ -804,7 +804,7 @@ impl PlayerState {
                 "~/Music/FLAC Sessions".to_string(),
             ]),
             active_folder: Signal::new("~/Videos/Open Movies".to_string()),
-            stage_visible: Signal::new(true),
+            stage_visible: Signal::new(false),
             profiles: Signal::new(default_player_profiles()),
             active_profile_idx: Signal::new(0),
             cone_menu_open: Signal::new(false),
@@ -881,6 +881,11 @@ impl PlayerState {
 
     pub fn navigate_to(&mut self, section: NavSection) {
         self.osd_message.set(None);
+        if (self.stage_visible)() {
+            self.stage_visible.set(false);
+            self.stage_mode.set(StageMode::Embedded);
+            crate::web_media::set_browser_fullscreen(false);
+        }
         if (self.active_section)() == section {
             return;
         }
@@ -1333,6 +1338,30 @@ pub fn play_item_at(
 
 /// Toggles playback on the currently active library item, automatically loading its `MediaSource`
 /// into `libmpv` if the engine hasn't loaded it yet.
+/// Toggles fullscreen video playback cleanly from any button, double-click, or `F` hotkey.
+/// Always opens full-view player mode when entering fullscreen and syncs Browser Fullscreen API on Web.
+pub fn toggle_fullscreen(mut state: PlayerState) -> bool {
+    if (state.stage_mode)() == StageMode::Fullscreen {
+        state.stage_mode.set(StageMode::Embedded);
+        crate::web_media::set_browser_fullscreen(false);
+        false
+    } else {
+        state.mini_player.set(false);
+        state.stage_visible.set(true);
+        state.stage_mode.set(StageMode::Fullscreen);
+        crate::web_media::set_browser_fullscreen(true);
+        true
+    }
+}
+
+/// Exits full-view video player mode (and browser fullscreen if active) back to the library.
+pub fn exit_player_stage(mut state: PlayerState) {
+    state.mini_player.set(false);
+    state.stage_visible.set(false);
+    state.stage_mode.set(StageMode::Embedded);
+    crate::web_media::set_browser_fullscreen(false);
+}
+
 pub fn toggle_play_current(
     mut state: PlayerState,
     engine: Option<dioxus_blitzplay::PlayerContext>,
