@@ -50,6 +50,7 @@ pub fn HomeHub() -> Element {
                 }
             }
 
+            if !videos.is_empty() {
             section { class: "vlc-hub-section",
                 div { class: "vlc-hub-row-header",
                     h2 { class: "vlc-hub-heading", "Continue Watching" }
@@ -102,6 +103,9 @@ pub fn HomeHub() -> Element {
                 }
             }
 
+            }
+
+            if !audio.is_empty() {
             section { class: "vlc-hub-section",
                 div { class: "vlc-hub-row-header",
                     h2 { class: "vlc-hub-heading", "Listen Again" }
@@ -129,6 +133,8 @@ pub fn HomeHub() -> Element {
                         }
                     }
                 }
+            }
+
             }
 
             div { class: if is_playing { "vlc-hub-bottom-grid vlc-hub-bottom-single" } else { "vlc-hub-bottom-grid" },

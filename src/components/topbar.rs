@@ -17,15 +17,35 @@ pub fn TopBar() -> Element {
     let dir = (state.layout_dir)();
     let collapsed = (state.sidebar_collapsed)();
 
-    #[cfg(all(feature = "native", not(feature = "desktop")))]
+    #[cfg(all(
+        feature = "native",
+        not(feature = "desktop"),
+        not(any(target_os = "android", target_os = "ios"))
+    ))]
     let native_win = dioxus::native::use_window();
-    #[cfg(all(feature = "native", not(feature = "desktop")))]
+    #[cfg(all(
+        feature = "native",
+        not(feature = "desktop"),
+        not(any(target_os = "android", target_os = "ios"))
+    ))]
     let win_drag = native_win.clone();
-    #[cfg(all(feature = "native", not(feature = "desktop")))]
+    #[cfg(all(
+        feature = "native",
+        not(feature = "desktop"),
+        not(any(target_os = "android", target_os = "ios"))
+    ))]
     let win_dbl = native_win.clone();
-    #[cfg(all(feature = "native", not(feature = "desktop")))]
+    #[cfg(all(
+        feature = "native",
+        not(feature = "desktop"),
+        not(any(target_os = "android", target_os = "ios"))
+    ))]
     let win_min = native_win.clone();
-    #[cfg(all(feature = "native", not(feature = "desktop")))]
+    #[cfg(all(
+        feature = "native",
+        not(feature = "desktop"),
+        not(any(target_os = "android", target_os = "ios"))
+    ))]
     let win_max = native_win.clone();
 
     rsx! {
@@ -37,7 +57,7 @@ pub fn TopBar() -> Element {
                 {
                     dioxus::desktop::window().drag();
                 }
-                #[cfg(all(feature = "native", not(feature = "desktop")))]
+                #[cfg(all(feature = "native", not(feature = "desktop"), not(any(target_os = "android", target_os = "ios"))))]
                 {
                     let _ = win_drag.drag_window();
                 }
@@ -47,7 +67,7 @@ pub fn TopBar() -> Element {
                 {
                     dioxus::desktop::window().toggle_maximized();
                 }
-                #[cfg(all(feature = "native", not(feature = "desktop")))]
+                #[cfg(all(feature = "native", not(feature = "desktop"), not(any(target_os = "android", target_os = "ios"))))]
                 {
                     win_dbl.set_maximized(!win_dbl.is_maximized());
                 }
@@ -203,7 +223,7 @@ pub fn TopBar() -> Element {
                             {
                                 dioxus::desktop::window().set_minimized(true);
                             }
-                            #[cfg(all(feature = "native", not(feature = "desktop")))]
+                            #[cfg(all(feature = "native", not(feature = "desktop"), not(any(target_os = "android", target_os = "ios"))))]
                             {
                                 win_min.set_minimized(true);
                             }
@@ -225,7 +245,7 @@ pub fn TopBar() -> Element {
                             {
                                 dioxus::desktop::window().toggle_maximized();
                             }
-                            #[cfg(all(feature = "native", not(feature = "desktop")))]
+                            #[cfg(all(feature = "native", not(feature = "desktop"), not(any(target_os = "android", target_os = "ios"))))]
                             {
                                 win_max.set_maximized(!win_max.is_maximized());
                             }
@@ -271,12 +291,19 @@ pub fn TopBar() -> Element {
 /// Invisible 8-direction edge & corner resize handles for frameless Desktop & Blitz Native windows.
 #[component]
 pub fn WindowResizeHandles() -> Element {
-    #[cfg(not(any(feature = "desktop", feature = "native")))]
+    #[cfg(any(
+        not(any(feature = "desktop", feature = "native")),
+        target_os = "android",
+        target_os = "ios"
+    ))]
     {
         rsx! {}
     }
 
-    #[cfg(any(feature = "desktop", feature = "native"))]
+    #[cfg(all(
+        any(feature = "desktop", feature = "native"),
+        not(any(target_os = "android", target_os = "ios"))
+    ))]
     {
         #[cfg(feature = "desktop")]
         use dioxus::desktop::tao::window::ResizeDirection;

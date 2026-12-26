@@ -30,6 +30,18 @@ pub fn MusicView() -> Element {
         .cloned()
         .unwrap_or(current);
 
+    if audio_items.is_empty() {
+        return rsx! {
+            div { class: "vlc-music-view", "data-testid": "vlc-music-view",
+                div { class: "vlc-empty-state", "data-testid": "music-empty-state",
+                    Disc3 { size: "36px" }
+                    p { class: "vlc-media-title", "No music tracks in your library yet" }
+                    p { class: "vlc-media-sub", "Open or drop audio files (MP3, FLAC, WAV, OGG, M4A) to start listening." }
+                }
+            }
+        };
+    }
+
     rsx! {
         div { class: "vlc-music-view", "data-testid": "vlc-music-view",
             div { class: "vlc-album-hero",

@@ -135,7 +135,12 @@ pub fn VideosView() -> Element {
                 }
             }
 
-            if view_mode() == VideoViewMode::Grid {
+            if filtered.is_empty() {
+                div { class: "vlc-empty-state", "data-testid": "videos-empty-state",
+                    p { class: "vlc-media-title", "No videos in your library yet" }
+                    p { class: "vlc-media-sub", "Click Open in the top bar or drop video files anywhere to start playing." }
+                }
+            } else if view_mode() == VideoViewMode::Grid {
                 div { class: "vlc-media-grid",
                     for (idx, item) in filtered {
                         div {
