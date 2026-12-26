@@ -1435,3 +1435,30 @@
   background: transparent;
   cursor: pointer;
 }
+
+/* In-app "Update Player" TopBar notification pill */
+.vlc-update-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 136, 0, 0.55);
+    background: rgba(255, 136, 0, 0.16);
+    color: var(--vlc-accent, #ff8800);
+    font-size: 0.74rem;
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+.vlc-update-pill:hover {
+    background: rgba(255, 136, 0, 0.28);
+    border-color: var(--vlc-accent, #ff8800);
+}
+.vlc-update-pill-busy {
+    opacity: 0.8;
+    cursor: default;
+}

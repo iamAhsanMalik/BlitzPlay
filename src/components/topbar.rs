@@ -4,7 +4,8 @@ use crate::theme::ThemeMode;
 use dioxus::prelude::*;
 use dioxus_blitzplay::PlayerContext;
 use dioxus_icons::lucide::{
-    Activity, FolderOpen, Languages, Minus, Monitor, Moon, PanelLeft, Search, Square, Sun, X,
+    Activity, Download, FolderOpen, Languages, Minus, Monitor, Moon, PanelLeft, Search, Square,
+    Sun, X,
 };
 
 #[component]
@@ -153,6 +154,34 @@ pub fn TopBar() -> Element {
                     onmousedown: move |evt| evt.stop_propagation(),
                     onclick: move |_| state.perf_hud_open.toggle(),
                     Activity { size: "14px" }
+                }
+                {
+                    match (state.update_state)() {
+                        crate::updater::UpdateCheckState::Available(info) => {
+                            let tip = format!("Download {} ({})", info.version_label, info.tag_name);
+                            rsx! {
+                                button {
+                                    class: "vlc-update-pill",
+                                    r#type: "button",
+                                    "data-testid": "topbar-update-player",
+                                    title: "{tip}",
+                                    onmousedown: move |evt| evt.stop_propagation(),
+                                    onclick: move |_| crate::state::trigger_update_download(state, info.clone()),
+                                    Download { size: "13px" }
+                                    span { "Update Player" }
+                                }
+                            }
+                        }
+                        crate::updater::UpdateCheckState::Downloading(_) => rsx! {
+                            span {
+                                class: "vlc-update-pill vlc-update-pill-busy",
+                                "data-testid": "topbar-update-player-busy",
+                                Download { size: "13px" }
+                                span { "Updating..." }
+                            }
+                        },
+                        _ => rsx! {},
+                    }
                 }
                 {
                     #[cfg(all(feature = "native", not(feature = "desktop")))]
