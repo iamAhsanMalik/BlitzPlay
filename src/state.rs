@@ -911,8 +911,26 @@ impl PlaybackEngine for PlayerState {
     }
 
     fn seek(&mut self, seconds: f64) {
-        let max_secs = f64::from(self.current_item().duration_secs);
-        self.position_secs.set(seconds.clamp(0.0, max_secs));
+        let cur = self.current_item();
+        let max_secs = f64::from(cur.duration_secs);
+        let target = if max_secs > 0.0 {
+            seconds.clamp(0.0, max_secs)
+        } else {
+            seconds.max(0.0)
+        };
+        self.position_secs.set(target);
+        if cur
+            .source_uri
+            .as_deref()
+            .is_some_and(crate::web_media::is_web_playable_uri)
+        {
+            let el_id = if cur.kind == MediaKind::Audio {
+                crate::web_media::WEB_AUDIO_ELEMENT_ID
+            } else {
+                crate::web_media::WEB_VIDEO_ELEMENT_ID
+            };
+            crate::web_media::seek_media_element(el_id, target);
+        }
     }
 
     fn set_volume(&mut self, volume_pct: f64) {
