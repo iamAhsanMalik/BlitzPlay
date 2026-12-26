@@ -369,7 +369,7 @@
   gap: 12px;
   padding: 32px 28px;
   border: 2px dashed var(--vlc-accent);
-  background: #14171f;
+  background: var(--vlc-surface);
 }
 
 /* 13. IDM-Inspired Download Manager UI (Zero Horizontal Overflow) */
@@ -479,7 +479,8 @@
   background: var(--vlc-surface);
   border: 1px solid var(--vlc-border);
   border-radius: 12px;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .vlc-idm-thead {
@@ -555,6 +556,8 @@
 }
 
 .vlc-dl-title {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -718,8 +721,7 @@
    MOBILE APP-LIKE EXPERIENCE (<= 768px)
    ========================================================================== */
 @media (max-width: 768px) {
-  /* Hide desktop-only window buttons, cramped desktop player bar, and Ctrl+K hint */
-  .vlc-win-controls,
+  /* Hide cramped desktop player bar and Ctrl+K hint (keep frameless window controls accessible) */
   .vlc-player-bar,
   .vlc-search-pill .dx-kbd-group,
   .vlc-search-pill kbd,
