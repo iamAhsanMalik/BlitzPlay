@@ -1,9 +1,11 @@
-use crate::state::{toggle_play_current, use_player_state, NavSection, StageMode};
+use crate::state::{
+    stop_playback_with_engine, toggle_play_current, use_player_state, NavSection, StageMode,
+};
 use dioxus::prelude::*;
 use dioxus_blitzplay::PlayerContext;
 use dioxus_icons::lucide::{
-    Captions, EyeOff, FolderOpen, Maximize2, Minimize2, Play, Radio, Settings, SlidersHorizontal,
-    Sparkles, Square, Wrench, X,
+    Activity, Captions, EyeOff, FolderOpen, Maximize2, Minimize2, Pause, Play, Radio, Settings,
+    SlidersHorizontal, Sparkles, Square, Wrench, X,
 };
 
 #[component]
@@ -69,12 +71,15 @@ pub fn ConeMenu() -> Element {
                 class: "vlc-menu-row",
                 r#type: "button",
                 onclick: move |_| {
+                    let was_playing = (state.is_playing)();
                     toggle_play_current(state, engine);
-                    let label = if (state.is_playing)() { "Play" } else { "Pause" };
-                    state.show_osd("Space", label);
+                    let now_playing = (state.is_playing)();
+                    if now_playing != was_playing {
+                        state.show_osd("Space", if now_playing { "Play" } else { "Pause" });
+                    }
                     state.cone_menu_open.set(false);
                 },
-                Play { size: "15px" }
+                if (state.is_playing)() { Pause { size: "15px" } } else { Play { size: "15px" } }
                 span { class: "vlc-menu-text", if (state.is_playing)() { "Pause" } else { "Play" } }
                 span { class: "vlc-menu-kbd vlc-mono", "Space" }
             }
@@ -82,11 +87,7 @@ pub fn ConeMenu() -> Element {
                 class: "vlc-menu-row",
                 r#type: "button",
                 onclick: move |_| {
-                    state.is_playing.set(false);
-                    state.position_secs.set(0.0);
-                    if let Some(eng) = engine {
-                        eng.stop();
-                    }
+                    stop_playback_with_engine(state, engine);
                     state.show_osd("S", "Stopped");
                     state.cone_menu_open.set(false);
                 },
@@ -190,6 +191,17 @@ pub fn ConeMenu() -> Element {
                 Settings { size: "15px" }
                 span { class: "vlc-menu-text", "Settings" }
                 span { class: "vlc-menu-kbd vlc-mono", "Ctrl+P" }
+            }
+            button {
+                class: "vlc-menu-row",
+                r#type: "button",
+                onclick: move |_| {
+                    state.perf_hud_open.toggle();
+                    state.cone_menu_open.set(false);
+                },
+                Activity { size: "15px" }
+                span { class: "vlc-menu-text", "Performance & Telemetry HUD" }
+                span { class: "vlc-menu-kbd vlc-mono", "Ctrl+Shift+B" }
             }
             button {
                 class: "vlc-menu-row",

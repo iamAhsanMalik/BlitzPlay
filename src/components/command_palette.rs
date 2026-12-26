@@ -97,6 +97,9 @@ pub fn CommandPalette() -> Element {
                                 value: "open equalizer audio effects".to_string(),
                                 on_select: move |_| {
                                     state.eq_open.toggle();
+                                    state.subtitles_open.set(false);
+                                    state.cone_menu_open.set(false);
+                                    state.context_menu_open.set(false);
                                     state.command_open.set(false);
                                 },
                                 div { class: "vlc-cmd-row",
@@ -109,6 +112,8 @@ pub fn CommandPalette() -> Element {
                                 value: "customize player profiles bar".to_string(),
                                 on_select: move |_| {
                                     state.customize_open.set(true);
+                                    state.cone_menu_open.set(false);
+                                    state.context_menu_open.set(false);
                                     state.command_open.set(false);
                                 },
                                 div { class: "vlc-cmd-row",

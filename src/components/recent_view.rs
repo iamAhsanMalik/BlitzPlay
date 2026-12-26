@@ -43,7 +43,9 @@ pub fn RecentView() -> Element {
                         onclick: move |_| {
                             for item in state.library.write().iter_mut() {
                                 item.resume_pct = 0.0;
+                                item.watched = false;
                             }
+                            state.show_osd("Recent", "Playback progress cleared");
                         },
                         Trash2 { size: "13px" }
                         span { "Clear progress" }
@@ -85,8 +87,12 @@ pub fn RecentView() -> Element {
                             class: "vlc-btn-secondary",
                             r#type: "button",
                             onclick: move |_| {
-                                let resume_s = (f64::from(item.duration_secs) * item.resume_pct / 100.0).min(f64::from(item.duration_secs));
-                                play_item_at(state, engine, idx, Some(resume_s));
+                                let seek_opt = if item.resume_pct > 0.5 && item.resume_pct < 99.0 {
+                                    Some((f64::from(item.duration_secs) * item.resume_pct / 100.0).min(f64::from(item.duration_secs)))
+                                } else {
+                                    None
+                                };
+                                play_item_at(state, engine, idx, seek_opt);
                             },
                             Play { size: "13px" }
                             span { if item.resume_pct > 0.0 && item.resume_pct < 99.0 { "Resume" } else { "Play" } }

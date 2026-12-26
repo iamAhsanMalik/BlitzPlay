@@ -65,8 +65,12 @@ pub fn HomeHub() -> Element {
                             class: "vlc-resume-card",
                             r#type: "button",
                             onclick: move |_| {
-                                let resume_s = (f64::from(item.duration_secs) * item.resume_pct / 100.0).round();
-                                play_item_at(state, engine, idx, Some(resume_s));
+                                let seek_opt = if item.resume_pct > 0.5 && item.resume_pct < 99.0 {
+                                    Some((f64::from(item.duration_secs) * item.resume_pct / 100.0).round())
+                                } else {
+                                    None
+                                };
+                                play_item_at(state, engine, idx, seek_opt);
                             },
                             div { class: "vlc-resume-thumb",
                                 div { class: "vlc-thumb-center-overlay",

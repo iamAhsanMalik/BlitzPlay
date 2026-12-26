@@ -1,11 +1,13 @@
-use crate::state::use_player_state;
+use crate::state::{format_time, use_player_state};
 use dioxus::prelude::*;
+use dioxus_blitzplay::PlayerContext;
 use dioxus_components::badge::{Badge, BadgeVariant};
 use dioxus_icons::lucide::{Activity, X};
 
 #[component]
 pub fn PerfHud() -> Element {
     let mut state = use_player_state();
+    let engine = try_use_context::<PlayerContext>();
     if !(state.perf_hud_open)() {
         return rsx! {};
     }
@@ -16,6 +18,22 @@ pub fn PerfHud() -> Element {
     let accent = (state.accent_preset)().label();
     let dir = (state.layout_dir)().as_attr();
     let current = state.current_item();
+    let pos = (state.position_secs)() as u32;
+    let speed = (state.playback_speed)();
+    let vol = (state.volume_pct)();
+    let sub_delay = (state.subtitle_delay_ms)();
+    let aud_delay = (state.audio_delay_ms)();
+
+    let (backend, status_label, track_count) = if let Some(eng) = engine {
+        let es = (eng.state)();
+        (
+            eng.backend_name(),
+            format!("{:?}", es.status),
+            es.tracks.len(),
+        )
+    } else {
+        ("ui-only", "Idle".to_string(), 0)
+    };
 
     let target = if cfg!(feature = "native") {
         "Native"
@@ -44,12 +62,16 @@ pub fn PerfHud() -> Element {
                 }
             }
             div { class: "vlc-hud-grid",
-                span { class: "vlc-media-sub", "Runtime" }
-                Badge { variant: BadgeVariant::Primary, "{target}" }
-                span { class: "vlc-media-sub", "Active Stream" }
-                Badge { variant: BadgeVariant::Secondary, "{current.resolution}" }
-                span { class: "vlc-media-sub", "Codec" }
-                span { "{current.codec}" }
+                span { class: "vlc-media-sub", "Runtime / Engine" }
+                Badge { variant: BadgeVariant::Primary, "{target} · {backend}" }
+                span { class: "vlc-media-sub", "Playback" }
+                Badge { variant: BadgeVariant::Secondary, "{status_label} · {speed:.2}x · Vol {vol:.0}%" }
+                span { class: "vlc-media-sub", "Position" }
+                span { class: "vlc-bidi-ltr vlc-mono", "{format_time(pos)} / {format_time(current.duration_secs)}" }
+                span { class: "vlc-media-sub", "Stream / Codec" }
+                span { "{current.resolution} · {current.codec}" }
+                span { class: "vlc-media-sub", "Sync / Tracks" }
+                span { class: "vlc-bidi-ltr vlc-mono", "Sub {sub_delay:+}ms · Aud {aud_delay:+}ms · {track_count} tracks" }
                 span { class: "vlc-media-sub", "Theme / Accent" }
                 span { "{theme} · {accent} ({dir})" }
                 span { class: "vlc-media-sub", "Library" }
