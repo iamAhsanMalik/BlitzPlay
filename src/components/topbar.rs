@@ -172,14 +172,35 @@ pub fn TopBar() -> Element {
                                 }
                             }
                         }
-                        crate::updater::UpdateCheckState::Downloading(_) => rsx! {
-                            span {
-                                class: "vlc-update-pill vlc-update-pill-busy",
-                                "data-testid": "topbar-update-player-busy",
-                                Download { size: "13px" }
-                                span { "Updating..." }
+                        crate::updater::UpdateCheckState::Downloading(prog) => {
+                            let downloaded_bytes = prog.downloaded_bytes;
+                            let total_bytes = prog.total_bytes;
+                            let percent = prog.percent;
+                            let dl_mb = downloaded_bytes as f64 / (1024.0 * 1024.0);
+                            let label = if total_bytes > 0 {
+                                let tot = total_bytes;
+                                let tot_mb = tot as f64 / (1024.0 * 1024.0);
+                                format!("Updating {percent}% ({dl_mb:.1}/{tot_mb:.1} MB)")
+                            } else if downloaded_bytes > 0 {
+                                format!("Updating {dl_mb:.1} MB...")
+                            } else {
+                                "Starting update...".to_string()
+                            };
+                            rsx! {
+                                span {
+                                    class: "vlc-update-pill vlc-update-pill-busy",
+                                    "data-testid": "topbar-update-player-busy",
+                                    Download { size: "13px" }
+                                    span { "{label}" }
+                                    span { class: "vlc-update-pill-track",
+                                        span {
+                                            class: "vlc-update-pill-fill",
+                                            style: "width: {percent}%;",
+                                        }
+                                    }
+                                }
                             }
-                        },
+                        }
                         _ => rsx! {},
                     }
                 }

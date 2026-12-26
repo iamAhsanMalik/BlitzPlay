@@ -147,6 +147,7 @@ pub fn LiveTvView() -> Element {
                     resolution: badge.to_string(),
                     source_uri: Some(trimmed.clone()),
                     last_played_at: current_epoch_secs(),
+                    thumbnail_url: crate::web_media::youtube_thumbnail_url(&trimmed),
                 });
                 (lib.len() - 1, id)
             }
