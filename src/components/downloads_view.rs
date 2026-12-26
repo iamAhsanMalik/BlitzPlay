@@ -1,16 +1,15 @@
-use crate::state::{
-    expand_tilde_path, open_and_play_paths, use_player_state, DownloadJob, DownloadStatus,
-};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::state::expand_tilde_path;
+use crate::state::{open_and_play_paths, use_player_state, DownloadJob, DownloadStatus};
 use dioxus::prelude::*;
-use dioxus_blitzplay::downloader::{
-    DownloadQuality, DownloadRequest, DownloadStatus as EngineDownloadStatus,
-};
+use dioxus_blitzplay::downloader::{DownloadQuality, DownloadStatus as EngineDownloadStatus};
 use dioxus_blitzplay::PlayerContext;
 use dioxus_icons::lucide::{
     Activity, Captions, Check, Download, Film, Folder, Gauge, HardDrive, Layers, LayoutGrid, Link,
     List, Music, Pause, Play, Plus, RotateCcw, Trash2, X,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
 fn map_quality_preset(mode: &str, quality: &str) -> DownloadQuality {
     if mode == "Audio Only" {
         return DownloadQuality::AudioOpus;
@@ -273,19 +272,29 @@ pub fn DownloadsView() -> Element {
             filter_tab.set("all");
         }
 
-        if let Some(eng) = engine.filter(|_| !cfg!(target_arch = "wasm32")) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(eng) = engine {
             let out_dir = expand_tilde_path(&state.settings.read().record_dir);
-            eng.start_download(DownloadRequest {
-                url: url.clone(),
-                output_dir: out_dir,
-                quality: map_quality_preset((format)(), (quality)()),
-                embed_subtitles: (embed_subs)(),
-                embed_thumbnail: true,
-                subtitle_langs: None,
-            });
+            let (req, used_fallback) = crate::web_media::build_desktop_download_request(
+                url.clone(),
+                out_dir,
+                map_quality_preset((format)(), (quality)()),
+                (embed_subs)(),
+                true,
+            );
+            eng.start_download(req);
             url_input.set(String::new());
-            state.show_osd("yt-dlp", "Live download started via blitzplay-dl");
-        } else {
+            if used_fallback {
+                state.show_osd(
+                    "yt-dlp",
+                    "Downloading progressive MP4 (install ffmpeg for 4K muxing)",
+                );
+            } else {
+                state.show_osd("yt-dlp", "Live download started via blitzplay-dl");
+            }
+            return;
+        }
+        {
             let derived_title = url
                 .rsplit('/')
                 .next()
@@ -498,18 +507,33 @@ pub fn DownloadsView() -> Element {
                                     state.show_osd("Download", "No active media source loaded");
                                     return;
                                 };
-                                if let Some(eng) = engine.filter(|_| !cfg!(target_arch = "wasm32")) {
+                                #[cfg(not(target_arch = "wasm32"))]
+                                if let Some(eng) = engine {
                                     if uri.starts_with("http://") || uri.starts_with("https://") {
                                         let out_dir = expand_tilde_path(&state.settings.read().record_dir);
-                                        eng.start_download(DownloadRequest {
-                                            url: uri.to_string(),
-                                            output_dir: out_dir,
-                                            quality: map_quality_preset((format)(), (quality)()),
-                                            embed_subtitles: (embed_subs)(),
-                                            embed_thumbnail: true,
-                                            subtitle_langs: None,
-                                        });
-                                        state.show_osd("yt-dlp", format!("Started {} via blitzplay-dl", cur.title));
+                                        let (req, used_fallback) =
+                                            crate::web_media::build_desktop_download_request(
+                                                uri.to_string(),
+                                                out_dir,
+                                                map_quality_preset((format)(), (quality)()),
+                                                (embed_subs)(),
+                                                true,
+                                            );
+                                        eng.start_download(req);
+                                        if used_fallback {
+                                            state.show_osd(
+                                                "yt-dlp",
+                                                format!(
+                                                    "Started {} (progressive MP4 — no ffmpeg)",
+                                                    cur.title
+                                                ),
+                                            );
+                                        } else {
+                                            state.show_osd(
+                                                "yt-dlp",
+                                                format!("Started {} via blitzplay-dl", cur.title),
+                                            );
+                                        }
                                     } else {
                                         state.show_osd("Local File", "Already saved on disk");
                                     }

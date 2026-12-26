@@ -9,7 +9,7 @@ use crate::state::{
 use crate::state::{DownloadJob, DownloadStatus};
 use dioxus::prelude::*;
 #[cfg(not(target_arch = "wasm32"))]
-use dioxus_blitzplay::downloader::{DownloadQuality, DownloadRequest};
+use dioxus_blitzplay::downloader::DownloadQuality;
 use dioxus_blitzplay::{Player, PlayerContext};
 
 use dioxus_components::badge::{Badge, BadgeVariant};
@@ -352,15 +352,29 @@ pub fn VideoStage() -> Element {
                                     if uri.starts_with("http://") || uri.starts_with("https://") {
                                         if let Some(eng) = engine {
                                             let out_dir = expand_tilde_path(&state.settings.read().record_dir);
-                                            eng.start_download(DownloadRequest {
-                                                url: uri.to_string(),
-                                                output_dir: out_dir,
-                                                quality: DownloadQuality::Best,
-                                                embed_subtitles: true,
-                                                embed_thumbnail: true,
-                                                subtitle_langs: None,
-                                            });
-                                            state.show_osd("Download", format!("Started {} via yt-dlp", cur.title));
+                                            let (req, used_fallback) =
+                                                crate::web_media::build_desktop_download_request(
+                                                    uri.to_string(),
+                                                    out_dir,
+                                                    DownloadQuality::Best,
+                                                    true,
+                                                    true,
+                                                );
+                                            eng.start_download(req);
+                                            if used_fallback {
+                                                state.show_osd(
+                                                    "Download",
+                                                    format!(
+                                                        "Started {} (progressive MP4 — no ffmpeg)",
+                                                        cur.title
+                                                    ),
+                                                );
+                                            } else {
+                                                state.show_osd(
+                                                    "Download",
+                                                    format!("Started {} via yt-dlp", cur.title),
+                                                );
+                                            }
                                         } else {
                                             state.show_osd("Download", "Native downloader engine unavailable");
                                         }
