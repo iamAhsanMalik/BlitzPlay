@@ -231,12 +231,7 @@ pub fn TopBar() -> Element {
                             }
                             #[cfg(not(any(feature = "desktop", feature = "native")))]
                             {
-                                let next = if (state.stage_mode)() == crate::state::StageMode::Fullscreen {
-                                    crate::state::StageMode::Embedded
-                                } else {
-                                    crate::state::StageMode::Fullscreen
-                                };
-                                state.stage_mode.set(next);
+                                crate::state::toggle_fullscreen(state);
                             }
                         },
                         Square { size: "11px" }

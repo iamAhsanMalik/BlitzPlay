@@ -52,7 +52,7 @@ pub fn is_audio_filename(name: &str) -> bool {
 #[cfg(target_arch = "wasm32")]
 mod imp {
     use super::*;
-    use crate::state::{MediaItem, NavSection};
+    use crate::state::{MediaItem, NavSection, StageMode};
     use dioxus::html::FileData;
     use dioxus::prelude::*;
     use js_sys::{Array, Object, Reflect, Uint8Array};
@@ -112,6 +112,21 @@ mod imp {
             let _ = el.play();
         } else if !is_playing && !el.paused() {
             let _ = el.pause();
+        }
+    }
+
+    pub fn set_browser_fullscreen(enter: bool) {
+        let Some(doc) = web_sys::window().and_then(|win| win.document()) else {
+            return;
+        };
+        if enter {
+            if doc.fullscreen_element().is_none() {
+                if let Some(root) = doc.document_element() {
+                    let _ = root.request_fullscreen();
+                }
+            }
+        } else if doc.fullscreen_element().is_some() {
+            doc.exit_fullscreen();
         }
     }
 
@@ -342,33 +357,47 @@ mod imp {
                     continue;
                 };
                 let is_audio = is_audio_filename(&name);
-                let idx = state.library.read().len();
-                let item = MediaItem {
-                    id: format!("web-local-{}", idx + 1),
-                    title: name.clone(),
-                    subtitle: "Browser Local File".to_string(),
-                    kind: if is_audio {
-                        MediaKind::Audio
-                    } else {
-                        MediaKind::Video
-                    },
-                    codec: if is_audio {
-                        "Browser Audio".to_string()
-                    } else {
-                        "Browser HTML5".to_string()
-                    },
-                    duration_secs: if is_audio { 240 } else { 600 },
-                    resolution: if is_audio {
-                        "AUDIO".to_string()
-                    } else {
-                        "HTML5".to_string()
-                    },
-                    resume_pct: 0.0,
-                    artist_or_studio: "Browser Local".to_string(),
-                    watched: false,
-                    source_uri: Some(blob_url),
+                let existing_idx = state
+                    .library
+                    .read()
+                    .iter()
+                    .position(|m| m.title == name && m.artist_or_studio == "Browser Local");
+                let idx = if let Some(ei) = existing_idx {
+                    if let Some(m) = state.library.write().get_mut(ei) {
+                        m.source_uri = Some(blob_url);
+                        m.resume_pct = 0.0;
+                    }
+                    ei
+                } else {
+                    let next_idx = state.library.read().len();
+                    let item = MediaItem {
+                        id: format!("web-local-{}", next_idx + 1),
+                        title: name.clone(),
+                        subtitle: "Browser Local File".to_string(),
+                        kind: if is_audio {
+                            MediaKind::Audio
+                        } else {
+                            MediaKind::Video
+                        },
+                        codec: if is_audio {
+                            "Browser Audio".to_string()
+                        } else {
+                            "Browser HTML5".to_string()
+                        },
+                        duration_secs: if is_audio { 240 } else { 180 },
+                        resolution: if is_audio {
+                            "AUDIO".to_string()
+                        } else {
+                            "HTML5".to_string()
+                        },
+                        resume_pct: 0.0,
+                        artist_or_studio: "Browser Local".to_string(),
+                        watched: false,
+                        source_uri: Some(blob_url),
+                    };
+                    state.library.write().push(item);
+                    next_idx
                 };
-                state.library.write().push(item);
                 if first_idx.is_none() {
                     first_idx = Some(idx);
                     first_is_video = !is_audio;
@@ -385,6 +414,11 @@ mod imp {
                 } else {
                     NavSection::Music
                 });
+                if first_is_video {
+                    state.mini_player.set(false);
+                    state.stage_mode.set(StageMode::Embedded);
+                    state.stage_visible.set(true);
+                }
                 let title = state.current_item().title;
                 state.show_osd(
                     "Playing in Browser",
@@ -425,3 +459,7 @@ pub fn read_media_telemetry(_element_id: &str) -> Option<(f64, f64, bool)> {
 pub fn trigger_browser_download(_url: &str, _filename: &str) -> bool {
     false
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub fn set_browser_fullscreen(_enter: bool) {}

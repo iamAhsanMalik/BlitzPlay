@@ -6,17 +6,15 @@ use crate::components::music_view::MusicView;
 use crate::components::playlists_view::PlaylistsView;
 use crate::components::recent_view::RecentView;
 use crate::components::settings_view::SettingsView;
-use crate::components::video_stage::VideoStage;
 use crate::components::videos_view::VideosView;
-use crate::state::{use_player_state, NavSection};
+use crate::state::{use_player_state, NavSection, StageMode};
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{Eye, EyeOff};
+use dioxus_icons::lucide::Play;
 
 #[component]
 pub fn MainStage() -> Element {
     let mut state = use_player_state();
     let section = (state.active_section)();
-    let stage_open = (state.stage_visible)();
     let is_settings = section == NavSection::Settings;
 
     // Keying the scroll container by active section resets scrollTop to 0
@@ -34,23 +32,18 @@ pub fn MainStage() -> Element {
                 }
                 if !is_settings {
                     button {
-                        class: if stage_open { "vlc-chip-btn vlc-chip-btn-active" } else { "vlc-chip-btn" },
+                        class: "vlc-chip-btn",
                         r#type: "button",
                         "data-testid": "toggle-video-stage-btn",
-                        onclick: move |_| state.stage_visible.toggle(),
-                        if stage_open {
-                            EyeOff { size: "13px" }
-                            span { "Hide Player Stage" }
-                        } else {
-                            Eye { size: "13px" }
-                            span { "Show Player Stage" }
-                        }
+                        onclick: move |_| {
+                            state.mini_player.set(false);
+                            state.stage_mode.set(StageMode::Embedded);
+                            state.stage_visible.set(true);
+                        },
+                        Play { size: "13px" }
+                        span { "Now Playing" }
                     }
                 }
-            }
-
-            if !is_settings && stage_open {
-                VideoStage {}
             }
 
             match section {
