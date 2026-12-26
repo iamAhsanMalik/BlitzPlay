@@ -491,6 +491,73 @@ pub fn SettingsView() -> Element {
 
                             div { class: "vlc-set-row",
                                 SettingLabel {
+                                    id: "gen-update-now",
+                                    title: "Update Player",
+                                    info: "Checks GitHub Releases and downloads the latest BlitzPlay installer.",
+                                    active_info,
+                                }
+                                {
+                                    match (state.update_state)() {
+                                        crate::updater::UpdateCheckState::Available(info) => {
+                                            let tag = info.tag_name.clone();
+                                            rsx! {
+                                                button {
+                                                    class: "vlc-btn-accent",
+                                                    r#type: "button",
+                                                    "data-testid": "settings-update-player-btn",
+                                                    onclick: move |_| crate::state::trigger_update_download(state, info.clone()),
+                                                    "Update Player ({tag})"
+                                                }
+                                            }
+                                        }
+                                        crate::updater::UpdateCheckState::Checking => rsx! {
+                                            button {
+                                                class: "vlc-btn-secondary",
+                                                r#type: "button",
+                                                disabled: true,
+                                                "Checking..."
+                                            }
+                                        },
+                                        crate::updater::UpdateCheckState::Downloading(_) => rsx! {
+                                            button {
+                                                class: "vlc-btn-secondary",
+                                                r#type: "button",
+                                                disabled: true,
+                                                "Downloading update..."
+                                            }
+                                        },
+                                        crate::updater::UpdateCheckState::ReadyToInstall(_) => rsx! {
+                                            button {
+                                                class: "vlc-btn-secondary",
+                                                r#type: "button",
+                                                onclick: move |_| crate::state::trigger_update_check(state, true),
+                                                "Installer Ready · Re-check"
+                                            }
+                                        },
+                                        crate::updater::UpdateCheckState::UpToDate => rsx! {
+                                            button {
+                                                class: "vlc-btn-secondary",
+                                                r#type: "button",
+                                                "data-testid": "settings-update-player-btn",
+                                                onclick: move |_| crate::state::trigger_update_check(state, true),
+                                                "Up to date (v{crate::updater::CURRENT_VERSION}) · Check again"
+                                            }
+                                        },
+                                        _ => rsx! {
+                                            button {
+                                                class: "vlc-btn-secondary",
+                                                r#type: "button",
+                                                "data-testid": "settings-update-player-btn",
+                                                onclick: move |_| crate::state::trigger_update_check(state, true),
+                                                "Check for Updates (v{crate::updater::CURRENT_VERSION})"
+                                            }
+                                        },
+                                    }
+                                }
+                            }
+
+                            div { class: "vlc-set-row",
+                                SettingLabel {
                                     id: "gen-single",
                                     title: "Allow only one instance",
                                     info: "Opening media from file explorer reuses this player window instead of spawning a new one.",
