@@ -1307,6 +1307,7 @@ pub struct LocalIngestResult {
 }
 
 /// Expands a leading `~` (e.g. `~/Videos/BlitzPlay Recordings` or `~\Videos`) into the user's home directory.
+#[allow(dead_code)]
 pub fn expand_tilde_path(raw: &str) -> std::path::PathBuf {
     let trimmed = raw.trim();
     if trimmed == "~" || trimmed.starts_with("~/") || trimmed.starts_with("~\\") {
@@ -1631,8 +1632,9 @@ pub fn play_item_at(
             let item_id = item.id.clone();
             state.show_osd("yt-dlp", "Resolving direct stream...");
             spawn(async move {
+                let ytdlp_bin = crate::web_media::ensure_ytdlp_for_playback().await;
                 let resolved = run_blocking_task(move || {
-                    crate::web_media::resolve_desktop_direct_stream(&raw_uri)
+                    crate::web_media::resolve_desktop_direct_stream_with_bin(&raw_uri, ytdlp_bin)
                 })
                 .await;
                 if state.current_item().id != item_id {
@@ -1685,7 +1687,7 @@ pub fn play_item_at(
                         let label = display_title.unwrap_or_else(|| "Stream".to_string());
                         state.show_osd("Direct Stream", format!("{label} ({res_label})"));
                     }
-                    Err(_) => {
+                    Err(err_msg) => {
                         if let Some(src) = state.current_item().to_media_source() {
                             eng.load(src);
                             eng.set_volume(vol);
@@ -1705,7 +1707,14 @@ pub fn play_item_at(
                                 eng.seek(start_pos);
                             }
                         }
-                        state.show_osd("Stream", "yt-dlp not found — using engine fallback");
+                        let short_err: String = err_msg
+                            .lines()
+                            .next()
+                            .unwrap_or("yt-dlp error")
+                            .chars()
+                            .take(72)
+                            .collect();
+                        state.show_osd("Stream", format!("Fallback ({short_err})"));
                     }
                 }
             });
