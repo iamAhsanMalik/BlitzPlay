@@ -29,7 +29,26 @@ mod storage;
 mod theme;
 mod web_media;
 
+#[cfg(not(target_arch = "wasm32"))]
+fn register_bundled_bin_dir_on_path() {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let current = std::env::var_os("PATH").unwrap_or_default();
+            let mut paths: Vec<std::path::PathBuf> = std::env::split_paths(&current).collect();
+            if !paths.iter().any(|p| p == dir) {
+                paths.insert(0, dir.to_path_buf());
+                if let Ok(joined) = std::env::join_paths(paths) {
+                    std::env::set_var("PATH", joined);
+                }
+            }
+        }
+    }
+}
+
 fn main() {
+    #[cfg(not(target_arch = "wasm32"))]
+    register_bundled_bin_dir_on_path();
+
     #[cfg(feature = "desktop")]
     {
         use dioxus::desktop::{Config, WindowBuilder};

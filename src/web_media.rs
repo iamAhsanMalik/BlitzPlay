@@ -1148,35 +1148,129 @@ pub fn build_mpv_edl_av_uri(video_url: &str, audio_url: &str) -> String {
 /// adaptive 4K/8K video+audio via `mpv` EDL), title, duration, and resolution via local
 /// `yt-dlp` so BlitzPlay Desktop plays natively with zero YouTube UI.
 #[cfg(not(target_arch = "wasm32"))]
+pub fn build_desktop_download_request(
+    url: String,
+    output_dir: std::path::PathBuf,
+    requested_quality: dioxus_blitzplay::downloader::DownloadQuality,
+    embed_subtitles: bool,
+    embed_thumbnail: bool,
+) -> (dioxus_blitzplay::downloader::DownloadRequest, bool) {
+    let ytdlp_path = dioxus_blitzplay::downloader::resolve_ytdlp_binary().ok();
+    let has_ffmpeg =
+        dioxus_blitzplay::downloader::resolve_ffmpeg_binary(ytdlp_path.as_deref()).is_some();
+    if has_ffmpeg {
+        (
+            dioxus_blitzplay::downloader::DownloadRequest {
+                url,
+                output_dir,
+                quality: requested_quality,
+                embed_subtitles,
+                embed_thumbnail,
+                subtitle_langs: None,
+            },
+            false,
+        )
+    } else {
+        let fallback_selector = match requested_quality {
+            dioxus_blitzplay::downloader::DownloadQuality::AudioMp3
+            | dioxus_blitzplay::downloader::DownloadQuality::AudioOpus => "ba/b".to_string(),
+            dioxus_blitzplay::downloader::DownloadQuality::P720 => {
+                "b[height<=720][ext=mp4]/b[height<=720]/b".to_string()
+            }
+            dioxus_blitzplay::downloader::DownloadQuality::Custom(sel) => sel,
+            _ => "b[ext=mp4]/b".to_string(),
+        };
+        (
+            dioxus_blitzplay::downloader::DownloadRequest {
+                url,
+                output_dir,
+                quality: dioxus_blitzplay::downloader::DownloadQuality::Custom(fallback_selector),
+                embed_subtitles: false,
+                embed_thumbnail: false,
+                subtitle_langs: None,
+            },
+            true,
+        )
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
 pub fn resolve_desktop_direct_stream(uri: &str) -> Result<ResolvedDesktopStream, String> {
-    let mut candidates: Vec<std::path::PathBuf> = vec![std::path::PathBuf::from("yt-dlp")];
+    resolve_desktop_direct_stream_with_bin(uri, None)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn resolve_desktop_direct_stream_with_bin(
+    uri: &str,
+    preferred_bin: Option<std::path::PathBuf>,
+) -> Result<ResolvedDesktopStream, String> {
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(bin) = preferred_bin {
+        candidates.push(bin);
+    }
+    if let Ok(resolved) = dioxus_blitzplay::downloader::resolve_ytdlp_binary() {
+        if !candidates.contains(&resolved) {
+            candidates.push(resolved);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let bundled = dir.join(if cfg!(windows) {
+                "yt-dlp.exe"
+            } else {
+                "yt-dlp"
+            });
+            if bundled.is_file() && !candidates.contains(&bundled) {
+                candidates.push(bundled);
+            }
+        }
+    }
+    let path_bin = std::path::PathBuf::from(if cfg!(windows) {
+        "yt-dlp.exe"
+    } else {
+        "yt-dlp"
+    });
+    if !candidates.contains(&path_bin) {
+        candidates.push(path_bin);
+    }
     if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
         let base = std::path::PathBuf::from(home)
             .join(".blitzplay")
             .join("bin");
-        candidates.push(base.join("yt-dlp"));
-        candidates.push(base.join("yt-dlp.exe"));
+        for name in ["yt-dlp.exe", "yt-dlp"] {
+            let p = base.join(name);
+            if p.is_file() && !candidates.contains(&p) {
+                candidates.push(p);
+            }
+        }
     }
 
     let mut last_err = String::from("yt-dlp not found");
     for bin in candidates {
-        let output = std::process::Command::new(&bin)
-            .args([
-                "--no-playlist",
-                "--no-warnings",
-                "-f",
-                "bestvideo[height<=4320]+bestaudio/best[height<=4320]/best",
-                "--print",
-                "%(title)s",
-                "--print",
-                "%(duration)s",
-                "--print",
-                "%(height)s",
-                "--print",
-                "%(urls)s",
-                uri,
-            ])
-            .output();
+        let mut cmd = std::process::Command::new(&bin);
+        cmd.args([
+            "--no-playlist",
+            "--no-warnings",
+            "-f",
+            "bestvideo[height<=4320]+bestaudio/best[height<=4320]/best",
+            "--print",
+            "%(title)s",
+            "--print",
+            "%(duration)s",
+            "--print",
+            "%(height)s",
+            "--print",
+            "%(urls)s",
+            uri,
+        ]);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let output = cmd.output();
 
         match output {
             Ok(out) if out.status.success() => {
@@ -1229,6 +1323,22 @@ pub fn resolve_desktop_direct_stream(uri: &str) -> Result<ResolvedDesktopStream,
         }
     }
     Err(last_err)
+}
+
+/// Auto-provisions `yt-dlp` via `blitzplay-dl` (when enabled) and resolves a YouTube/Vimeo/Twitch
+/// URL into a direct playable stream URL without blocking the UI thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn ensure_ytdlp_for_playback() -> Option<std::path::PathBuf> {
+    if let Ok(existing) = dioxus_blitzplay::downloader::resolve_ytdlp_binary() {
+        return Some(existing);
+    }
+    #[cfg(feature = "auto-provision")]
+    {
+        if let Ok(provisioned) = dioxus_blitzplay::downloader::ensure_ytdlp_binary().await {
+            return Some(provisioned);
+        }
+    }
+    None
 }
 
 #[allow(dead_code)]
