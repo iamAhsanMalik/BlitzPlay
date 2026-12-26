@@ -168,12 +168,19 @@ pub fn TopBar() -> Element {
                                     multiple: true,
                                     accept: "video/*,audio/*,.mkv,.mp4,.webm,.mov,.avi,.mp3,.flac,.wav,.ogg,.srt,.vtt,.ass",
                                     onchange: move |evt| {
-                                        let paths: Vec<std::path::PathBuf> = evt
-                                            .files()
-                                            .into_iter()
-                                            .map(|f| f.path())
-                                            .collect();
-                                        crate::state::open_and_play_paths(state, engine, paths);
+                                        #[cfg(target_arch = "wasm32")]
+                                        {
+                                            crate::web_media::ingest_web_files(evt.files(), state, engine);
+                                        }
+                                        #[cfg(not(target_arch = "wasm32"))]
+                                        {
+                                            let paths: Vec<std::path::PathBuf> = evt
+                                                .files()
+                                                .into_iter()
+                                                .map(|f| f.path())
+                                                .collect();
+                                            crate::state::open_and_play_paths(state, engine, paths);
+                                        }
                                     },
                                 }
                                 FolderOpen { size: "13px" }
@@ -327,45 +334,64 @@ pub fn WindowResizeHandles() -> Element {
 /// Blitz's `<input type="file">` main-thread crash on Windows/macOS/Linux.
 #[cfg(all(feature = "native", not(feature = "desktop")))]
 pub fn open_native_media_dialog(
-    state: crate::state::PlayerState,
+    mut state: crate::state::PlayerState,
     engine: Option<dioxus_blitzplay::PlayerContext>,
 ) {
-    spawn(async move {
-        let dialog = rfd::AsyncFileDialog::new()
-            .set_title("Open Media Files — BlitzPlay")
-            .add_filter(
-                "Media & Subtitles",
-                &[
-                    "mp4", "mkv", "webm", "mov", "avi", "m4v", "ts", "mp3", "flac", "wav", "ogg",
-                    "opus", "m4a", "aac", "wma", "srt", "vtt", "ass", "ssa", "m3u", "m3u8",
-                ],
-            );
-        if let Some(handles) = dialog.pick_files().await {
-            let paths: Vec<std::path::PathBuf> = handles
-                .into_iter()
-                .map(|h| h.path().to_path_buf())
-                .collect();
-            crate::state::open_and_play_paths(state, engine, paths);
-        }
-    });
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let _ = &mut state;
+        spawn(async move {
+            let dialog = rfd::AsyncFileDialog::new()
+                .set_title("Open Media Files — BlitzPlay")
+                .add_filter(
+                    "Media & Subtitles",
+                    &[
+                        "mp4", "mkv", "webm", "mov", "avi", "m4v", "ts", "mp3", "flac", "wav",
+                        "ogg", "opus", "m4a", "aac", "wma", "srt", "vtt", "ass", "ssa", "m3u",
+                        "m3u8",
+                    ],
+                );
+            if let Some(handles) = dialog.pick_files().await {
+                let paths: Vec<std::path::PathBuf> = handles
+                    .into_iter()
+                    .map(|h| h.path().to_path_buf())
+                    .collect();
+                crate::state::open_and_play_paths(state, engine, paths);
+            }
+        });
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = engine;
+        state.show_osd("Open Media", "Use the system media library on mobile");
+    }
 }
 
 /// Opens a subtitle-only native file picker on Blitz (`native` feature).
 #[cfg(all(feature = "native", not(feature = "desktop")))]
 pub fn open_native_subtitle_dialog(
-    state: crate::state::PlayerState,
+    mut state: crate::state::PlayerState,
     engine: Option<dioxus_blitzplay::PlayerContext>,
 ) {
-    spawn(async move {
-        let dialog = rfd::AsyncFileDialog::new()
-            .set_title("Load Subtitle File — BlitzPlay")
-            .add_filter("Subtitles", &["srt", "vtt", "ass", "ssa"]);
-        if let Some(handles) = dialog.pick_files().await {
-            let paths: Vec<std::path::PathBuf> = handles
-                .into_iter()
-                .map(|h| h.path().to_path_buf())
-                .collect();
-            crate::state::open_and_play_paths(state, engine, paths);
-        }
-    });
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let _ = &mut state;
+        spawn(async move {
+            let dialog = rfd::AsyncFileDialog::new()
+                .set_title("Load Subtitle File — BlitzPlay")
+                .add_filter("Subtitles", &["srt", "vtt", "ass", "ssa"]);
+            if let Some(handles) = dialog.pick_files().await {
+                let paths: Vec<std::path::PathBuf> = handles
+                    .into_iter()
+                    .map(|h| h.path().to_path_buf())
+                    .collect();
+                crate::state::open_and_play_paths(state, engine, paths);
+            }
+        });
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = engine;
+        state.show_osd("Subtitles", "Subtitle file picker is desktop-only");
+    }
 }

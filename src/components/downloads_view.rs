@@ -7,8 +7,8 @@ use dioxus_blitzplay::downloader::{
 };
 use dioxus_blitzplay::PlayerContext;
 use dioxus_icons::lucide::{
-    Activity, Captions, Check, Download, Film, Folder, Gauge, Layers, LayoutGrid, Link, List,
-    Music, Pause, Play, Plus, RotateCcw, Trash2, X,
+    Activity, Captions, Check, Download, Film, Folder, Gauge, HardDrive, Layers, LayoutGrid, Link,
+    List, Music, Pause, Play, Plus, RotateCcw, Trash2, X,
 };
 
 fn map_quality_preset(mode: &str, quality: &str) -> DownloadQuality {
@@ -276,6 +276,16 @@ pub fn DownloadsView() -> Element {
                 .to_string();
             let id = format!("dl-{}", state.downloads.read().len() + 1);
             let cat = category_from_mode((format)()).to_string();
+            #[cfg(target_arch = "wasm32")]
+            let (job_id_bg, url_bg, filename_bg) = (
+                id.clone(),
+                url.clone(),
+                if derived_title.contains('.') {
+                    derived_title.clone()
+                } else {
+                    format!("{derived_title}.{}", (container)().to_ascii_lowercase())
+                },
+            );
             state.downloads.write().insert(
                 0,
                 DownloadJob {
@@ -298,6 +308,53 @@ pub fn DownloadsView() -> Element {
                 },
             );
             url_input.set(String::new());
+            #[cfg(target_arch = "wasm32")]
+            if crate::web_media::is_web_playable_uri(&url_bg) && !url_bg.contains("example.org") {
+                spawn(async move {
+                    match crate::web_media::fetch_and_save_to_device(
+                        url_bg.clone(),
+                        filename_bg.clone(),
+                    )
+                    .await
+                    {
+                        Ok(bytes) => {
+                            let label = if bytes > 0 {
+                                format!(
+                                    "{} / {}",
+                                    format_bytes(bytes as u64),
+                                    format_bytes(bytes as u64)
+                                )
+                            } else {
+                                "Saved to device".to_string()
+                            };
+                            if let Some(j) = state
+                                .downloads
+                                .write()
+                                .iter_mut()
+                                .find(|x| x.id == job_id_bg)
+                            {
+                                j.size_label = label;
+                                j.progress_pct = 100.0;
+                                j.speed_label = "Done".to_string();
+                                j.eta_label = "00:00".to_string();
+                                j.status = DownloadStatus::Completed;
+                            }
+                            state.show_osd("Saved", format!("{filename_bg} saved to Downloads"));
+                        }
+                        Err(_) => {
+                            let _ =
+                                crate::web_media::trigger_browser_download(&url_bg, &filename_bg);
+                            state.show_osd(
+                                "Browser Download",
+                                format!("Direct save triggered for {filename_bg}"),
+                            );
+                        }
+                    }
+                });
+            } else {
+                state.show_osd("yt-dlp", "Download added to queue");
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             state.show_osd("yt-dlp", "Download added to queue");
         }
     };
@@ -372,37 +429,93 @@ pub fn DownloadsView() -> Element {
                         h2 { class: "vlc-dl-heading", "Media Downloader" }
                         p { class: "vlc-dl-sub", "Multi-segment downloads for YouTube, Vimeo, HLS (.m3u8), and direct streams — powered by blitzplay-dl (yt-dlp & ffmpeg)." }
                     }
-                    button {
-                        class: "vlc-btn-secondary",
-                        r#type: "button",
-                        "data-testid": "dl-current-media-btn",
-                        onclick: move |_| {
-                            let id = format!("dl-cur-{}", state.downloads.read().len() + 1);
-                            state.downloads.write().insert(
-                                0,
-                                DownloadJob {
-                                    id,
-                                    title: format!("{} ({})", current.title, current.resolution),
-                                    url: format!("blitzplay://media/{}", current.id),
-                                    format: (format)().to_string(),
-                                    quality: current.resolution.to_string(),
-                                    container: (container)().to_string(),
-                                    size_label: "134 MB / 1.12 GB".to_string(),
-                                    speed_label: "14.2 MB/s".to_string(),
-                                    eta_label: "01:12".to_string(),
-                                    progress_pct: 12.0,
-                                    embed_subs: (embed_subs)(),
-                                    status: DownloadStatus::Downloading,
-                                    segments: 8,
-                                    resumable: true,
-                                    category: category_from_mode((format)()).to_string(),
-                                    added_at: "Just now".to_string(),
+                    div { style: "display: flex; align-items: center; gap: 8px; flex-wrap: wrap;",
+                        button {
+                            class: "vlc-btn-secondary",
+                            r#type: "button",
+                            "data-testid": "dl-current-media-btn",
+                            onclick: move |_| {
+                                let cur = state.current_item();
+                                #[cfg(target_arch = "wasm32")]
+                                if let Some(uri) = cur
+                                    .source_uri
+                                    .as_deref()
+                                    .filter(|u| crate::web_media::is_web_playable_uri(u))
+                                {
+                                    let filename = cur.title.clone();
+                                    let url_owned = uri.to_string();
+                                    spawn(async move {
+                                        match crate::web_media::fetch_and_save_to_device(url_owned.clone(), filename.clone()).await {
+                                            Ok(_) => state.show_osd("Saved", format!("{filename} saved to Downloads")),
+                                            Err(_) => {
+                                                let _ = crate::web_media::trigger_browser_download(&url_owned, &filename);
+                                                state.show_osd("Download", format!("Triggered browser save for {filename}"));
+                                            }
+                                        }
+                                    });
+                                }
+                                let id = format!("dl-cur-{}", state.downloads.read().len() + 1);
+                                state.downloads.write().insert(
+                                    0,
+                                    DownloadJob {
+                                        id,
+                                        title: format!("{} ({})", cur.title, cur.resolution),
+                                        url: cur
+                                            .source_uri
+                                            .clone()
+                                            .unwrap_or_else(|| format!("blitzplay://media/{}", cur.id)),
+                                        format: (format)().to_string(),
+                                        quality: cur.resolution.to_string(),
+                                        container: (container)().to_string(),
+                                        size_label: "134 MB / 1.12 GB".to_string(),
+                                        speed_label: "14.2 MB/s".to_string(),
+                                        eta_label: "01:12".to_string(),
+                                        progress_pct: 12.0,
+                                        embed_subs: (embed_subs)(),
+                                        status: DownloadStatus::Downloading,
+                                        segments: 8,
+                                        resumable: true,
+                                        category: category_from_mode((format)()).to_string(),
+                                        added_at: "Just now".to_string(),
+                                    },
+                                );
+                                state.show_osd("Download", format!("Queued {}", cur.title));
+                            },
+                            Download { size: "13px" }
+                            span { "Download Current ({current.title})" }
+                        }
+                        if cfg!(target_arch = "wasm32")
+                            && current
+                                .source_uri
+                                .as_deref()
+                                .is_some_and(crate::web_media::is_web_playable_uri)
+                        {
+                            button {
+                                class: "vlc-btn-secondary",
+                                r#type: "button",
+                                "data-testid": "dl-save-idb-btn",
+                                title: "Cache current media in browser IndexedDB for offline playback",
+                                onclick: move |_| {
+                                    #[cfg(target_arch = "wasm32")]
+                                    {
+                                        let cur = state.current_item();
+                                        if let Some(uri) = cur.source_uri.clone() {
+                                            let key = cur.id.clone();
+                                            let filename = cur.title.clone();
+                                        let mime = crate::web_media::mime_for_filename(&filename).to_string();
+                                        spawn(async move {
+                                            match crate::web_media::save_blob_url_to_indexeddb(key, filename.clone(), mime, uri).await {
+                                                Ok(bytes) => state.show_osd("Offline Saved (IDB)", format!("{filename} ({})", format_bytes(bytes as u64))),
+                                                Err(err) => state.show_osd("Offline Save", err),
+                                            }
+                                        });
+                                        }
+                                    }
                                 },
-                            );
-                            state.show_osd("Download", format!("Queued {}", current.title));
-                        },
-                        Download { size: "13px" }
-                        span { "Download Current ({current.title})" }
+                                HardDrive { size: "13px" }
+                                span { "Save Offline (IDB)" }
+                            }
+                        }
                     }
                 }
 

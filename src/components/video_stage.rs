@@ -41,7 +41,21 @@ pub fn VideoStage() -> Element {
     let mut stage_seek_width = use_signal(|| 560.0_f64);
     let mut stage_seek_scrubbing = use_signal(|| false);
     let has_active_engine_media = engine.is_some_and(|eng| (eng.state)().source.is_some());
-    let show_video_backdrop = !(has_active_engine_media && current.kind == MediaKind::Video);
+    let web_video_src = if cfg!(target_arch = "wasm32") && current.kind == MediaKind::Video {
+        current
+            .source_uri
+            .as_deref()
+            .filter(|u| crate::web_media::is_web_playable_uri(u))
+            .map(str::to_string)
+    } else {
+        None
+    };
+    let web_video_fit = match aspect {
+        AspectMode::Fill => "cover",
+        _ => "contain",
+    };
+    let show_video_backdrop =
+        !((has_active_engine_media || web_video_src.is_some()) && current.kind == MediaKind::Video);
 
     let stage_class = match mode {
         StageMode::Fullscreen => "vlc-video-stage vlc-video-stage-fullscreen",
@@ -122,7 +136,15 @@ pub fn VideoStage() -> Element {
                         state.show_osd("Wheel", format!("Vol {next:.0}%"));
                     }
                 },
-                if engine.is_some() {
+                if let Some(src) = web_video_src.clone() {
+                    video {
+                        id: "{crate::web_media::WEB_VIDEO_ELEMENT_ID}",
+                        class: "vlc-web-video",
+                        src: "{src}",
+                        playsinline: true,
+                        style: "width: 100%; height: 100%; display: block; background: #000; object-fit: {web_video_fit};",
+                    }
+                } else if engine.is_some() {
                     Player::VideoSurface { class: "vlc-engine-surface" }
                 }
                 if show_video_backdrop {
@@ -170,6 +192,24 @@ pub fn VideoStage() -> Element {
                             onclick: move |evt| {
                                 evt.stop_propagation();
                                 let cur = state.current_item();
+                                #[cfg(target_arch = "wasm32")]
+                                if let Some(uri) = cur
+                                    .source_uri
+                                    .as_deref()
+                                    .filter(|u| crate::web_media::is_web_playable_uri(u))
+                                {
+                                    let filename = cur.title.clone();
+                                    let url_owned = uri.to_string();
+                                    spawn(async move {
+                                        match crate::web_media::fetch_and_save_to_device(url_owned.clone(), filename.clone()).await {
+                                            Ok(_) => state.show_osd("Saved", format!("Downloaded {filename} to device")),
+                                            Err(_) => {
+                                                let _ = crate::web_media::trigger_browser_download(&url_owned, &filename);
+                                                state.show_osd("Download", format!("Triggered browser save for {filename}"));
+                                            }
+                                        }
+                                    });
+                                }
                                 let id = format!("dl-stage-{}", state.downloads.read().len() + 1);
                                 state.downloads.write().insert(
                                     0,

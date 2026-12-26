@@ -14,10 +14,36 @@ dioxus-primitives = { git = "https://github.com/iamAhsanMalik/dioxus-ui", branch
 dioxus-icons = "=0.2.0-alpha.4"
 dioxus-native = { version = "=0.8.0-alpha.4", optional = true, features = ["complex-scripts"] }
 tracing = { version = "0.1", features = ["std", "release_max_level_warn"] }
-rfd = { version = "0.17", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gloo-timers = { version = "0.3", features = ["futures"] }
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "Window",
+    "Document",
+    "Element",
+    "HtmlElement",
+    "HtmlMediaElement",
+    "HtmlVideoElement",
+    "HtmlAnchorElement",
+    "Blob",
+    "BlobPropertyBag",
+    "Url",
+    "Response",
+    "IdbFactory",
+    "IdbOpenDbRequest",
+    "DomStringList",
+    "IdbDatabase",
+    "IdbObjectStore",
+    "IdbTransaction",
+    "IdbTransactionMode",
+    "IdbRequest",
+] }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+rfd = { version = "0.17", optional = true }
 
 [dev-dependencies]
 dioxus-ssr = "=0.8.0-alpha.4"
