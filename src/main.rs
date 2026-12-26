@@ -475,6 +475,16 @@ fn AppShell() -> Element {
                     });
                     state.show_osd("Ctrl+H", if next_mini { "Mini Player" } else { "Standard View" });
                 } else if key == Key::Named(NamedKey::Escape) {
+                    let any_modal = (state.command_open)()
+                        || (state.eq_open)()
+                        || (state.subtitles_open)()
+                        || (state.perf_hud_open)()
+                        || (state.customize_open)()
+                        || (state.cone_menu_open)()
+                        || (state.context_menu_open)()
+                        || (state.onboarding_open)()
+                        || (state.hide_ui)()
+                        || (state.mobile_more_open)();
                     state.command_open.set(false);
                     state.eq_open.set(false);
                     state.subtitles_open.set(false);
@@ -486,6 +496,13 @@ fn AppShell() -> Element {
                     state.hide_ui.set(false);
                     state.mobile_more_open.set(false);
                     state.osd_message.set(None);
+                    if !any_modal {
+                        if (state.stage_mode)() == StageMode::Fullscreen {
+                            crate::state::toggle_fullscreen(state);
+                        } else if (state.stage_visible)() {
+                            crate::state::exit_player_stage(state);
+                        }
+                    }
                 } else if !ctrl_or_meta && !mods.alt() && !(state.command_open)() && !(state.input_focused)() {
                     match key {
                         Key::Character(ref c) if c == " " => {
@@ -494,13 +511,8 @@ fn AppShell() -> Element {
                             state.show_osd("Space", if (state.is_playing)() { "Play" } else { "Pause" });
                         }
                         Key::Character(ref c) if c.eq_ignore_ascii_case("f") => {
-                            let next = if (state.stage_mode)() == StageMode::Fullscreen {
-                                StageMode::Embedded
-                            } else {
-                                StageMode::Fullscreen
-                            };
-                            state.stage_mode.set(next);
-                            state.show_osd("F", if next == StageMode::Fullscreen { "Fullscreen" } else { "Windowed" });
+                            let entered = crate::state::toggle_fullscreen(state);
+                            state.show_osd("F", if entered { "Fullscreen" } else { "Windowed" });
                         }
                         Key::Character(ref c) if c.eq_ignore_ascii_case("m") => {
                             let new_vol = crate::state::toggle_mute_with_engine(state, Some(engine));
@@ -706,6 +718,7 @@ fn AppShell() -> Element {
                             audio {
                                 id: "{crate::web_media::WEB_AUDIO_ELEMENT_ID}",
                                 src: "{src}",
+                                autoplay: true,
                                 style: "display: none;",
                             }
                         }
@@ -734,6 +747,11 @@ fn AppShell() -> Element {
             } else if (state.mini_player)() {
                 TopBar {}
                 VideoStage {}
+            } else if (state.stage_visible)() && (state.active_section)() != NavSection::Settings {
+                div { class: "vlc-body vlc-player-theater-body",
+                    VideoStage {}
+                    QueueDrawer {}
+                }
             } else {
                 TopBar {}
                 div { class: "vlc-body",
