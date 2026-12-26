@@ -26,14 +26,17 @@ jobs:
             os: windows-latest
             platform: --windows
             package_types: "nsis msi"
+            features: "native,mpv-native"
           - name: macos-dmg
             os: macos-latest
             platform: --macos
             package_types: "dmg"
+            features: "native"
           - name: linux-appimage-deb
             os: ubuntu-latest
             platform: --linux
             package_types: "appimage deb"
+            features: "native"
 
     runs-on: ${{ matrix.os }}
     steps:
@@ -51,6 +54,37 @@ jobs:
             libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
             libxi-dev libxrandr-dev libvulkan-dev libfontconfig1-dev \
             libssl-dev pkg-config fuse libfuse2
+
+      - name: Provision Windows libmpv (mpv-dev-x86_64) & stage DLL for bundling
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $mpvDir = Join-Path $PWD "vendor\mpv-dev"
+          New-Item -ItemType Directory -Force -Path $mpvDir | Out-Null
+
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" -Headers @{ "User-Agent" = "BlitzPlay-CI" }
+          $asset = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-[0-9].*\.7z$' } | Select-Object -First 1
+          if (-not $asset) { throw "mpv-dev-x86_64-*.7z not found in latest shinchiro release" }
+
+          $archive = Join-Path $mpvDir $asset.name
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archive
+          7z x $archive "-o$mpvDir" -y | Out-Null
+          Remove-Item $archive -Force
+
+          Copy-Item (Join-Path $mpvDir "libmpv.dll.a") (Join-Path $mpvDir "mpv.lib") -Force
+          Copy-Item (Join-Path $mpvDir "libmpv.dll.a") (Join-Path $mpvDir "libmpv.lib") -Force
+          Copy-Item (Join-Path $mpvDir "libmpv-2.dll") (Join-Path $PWD "libmpv-2.dll") -Force
+
+          # Register libmpv-2.dll in Dioxus.toml [bundle].resources so NSIS/MSI install it beside blitzplay.exe
+          $toml = Get-Content Dioxus.toml -Raw
+          if ($toml -notmatch 'resources\s*=') {
+            $toml = $toml -replace '(?m)^(\[bundle\]\r?\n)', "`$1resources = [`"libmpv-2.dll`"]`r`n"
+            Set-Content -Path Dioxus.toml -Value $toml -NoNewline
+          }
+
+          "LIB=$mpvDir;$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "INCLUDE=$(Join-Path $mpvDir 'include');$env:INCLUDE" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "$mpvDir" | Out-File -FilePath $env:GITHUB_PATH -Append
 
       - uses: DioxusLabs/dioxus-ci/actions/setup-dioxus@v0.1.0
         with:
@@ -82,6 +116,7 @@ jobs:
         env:
           DX_PLATFORM: ${{ matrix.platform }}
           DX_PACKAGE_TYPES: ${{ matrix.package_types }}
+          DX_FEATURES: ${{ matrix.features }}
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           set -euo pipefail
@@ -89,7 +124,7 @@ jobs:
           for pkg in $DX_PACKAGE_TYPES; do
             pkg_args+=(--package-types "$pkg")
           done
-          dx bundle "$DX_PLATFORM" --renderer native --features native --profile production "${pkg_args[@]}" --out-dir dist/native
+          dx bundle "$DX_PLATFORM" --renderer native --features "$DX_FEATURES" --profile production "${pkg_args[@]}" --out-dir dist/native
 
       - name: Upload Native Bundle Artifact
         uses: actions/upload-artifact@v4
