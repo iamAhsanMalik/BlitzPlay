@@ -1,5 +1,6 @@
-use crate::state::use_player_state;
+use crate::state::{format_time, set_sleep_timer, use_player_state};
 use dioxus::prelude::*;
+use dioxus_blitzplay::core::TrackKind;
 use dioxus_blitzplay::PlayerContext;
 use dioxus_components::badge::{Badge, BadgeVariant};
 use dioxus_components::slider::Slider;
@@ -69,15 +70,32 @@ pub fn SubtitlesPanel() -> Element {
         _ => "We must keep moving forward toward the light.",
     };
 
+    let eng_tracks = engine
+        .map(|eng| (eng.state)().tracks.clone())
+        .unwrap_or_default();
+    let real_sub_tracks: Vec<_> = eng_tracks
+        .iter()
+        .filter(|t| t.kind == TrackKind::Subtitle)
+        .cloned()
+        .collect();
+    let real_audio_tracks: Vec<_> = eng_tracks
+        .iter()
+        .filter(|t| t.kind == TrackKind::Audio)
+        .cloned()
+        .collect();
+    let sleep_rem = (state.sleep_timer_remaining_secs)();
+
     let q = (track_filter)().trim().to_ascii_lowercase();
-    let filtered_tracks: Vec<(&str, &str, &str, bool)> = SUBTITLE_TRACKS
+    let filtered_tracks: Vec<(usize, &str, &str, &str, bool)> = SUBTITLE_TRACKS
         .into_iter()
-        .filter(|(id, code, label, _)| {
+        .enumerate()
+        .filter(|(_, (id, code, label, _))| {
             q.is_empty()
                 || id.contains(&q)
                 || code.to_ascii_lowercase().contains(&q)
                 || label.to_ascii_lowercase().contains(&q)
         })
+        .map(|(orig_idx, (id, code, label, rtl))| (orig_idx, id, code, label, rtl))
         .collect();
     let is_custom_file = !SUBTITLE_TRACKS
         .iter()
@@ -116,6 +134,8 @@ pub fn SubtitlesPanel() -> Element {
                                     r#type: "text",
                                     placeholder: "Filter {SUBTITLE_TRACKS.len()} subtitle languages...",
                                     value: "{track_filter}",
+                                    onfocus: move |_| state.input_focused.set(true),
+                                    onblur: move |_| state.input_focused.set(false),
                                     oninput: move |evt| track_filter.set(evt.value()),
                                 }
                             }
@@ -127,7 +147,7 @@ pub fn SubtitlesPanel() -> Element {
                                             class: "vlc-sub-load-btn",
                                             r#type: "button",
                                             title: "Load external .srt, .vtt, or .ass subtitle file",
-                                            onclick: move |_| crate::components::topbar::open_native_media_dialog(state, engine),
+                                            onclick: move |_| crate::components::topbar::open_native_subtitle_dialog(state, engine),
                                             FolderOpen { size: "13px" }
                                             span { "Load .SRT" }
                                         }
@@ -156,33 +176,85 @@ pub fn SubtitlesPanel() -> Element {
                             }
                         }
 
-                        // Scrollable language selector (scales cleanly to 30+ tracks)
+                        // Scrollable language selector (real libmpv tracks when loaded, else built-in catalog)
                         div { class: "vlc-sub-track-list", role: "group", aria_label: "Subtitle languages",
-                            if is_custom_file {
-                                div { class: "vlc-sub-track-row vlc-sub-track-active",
-                                    span { class: "vlc-sub-code vlc-mono", "EXT" }
-                                    span { class: "vlc-sub-name", "{active_sub}" }
-                                    Check { size: "13px" }
-                                }
-                            }
-                            for (idx, (id, code, label, rtl)) in filtered_tracks.into_iter().enumerate() {
+                            if !real_sub_tracks.is_empty() {
                                 button {
-                                    key: "sub-{id}",
                                     r#type: "button",
-                                    class: if active_sub == id { "vlc-sub-track-row vlc-sub-track-active" } else { "vlc-sub-track-row" },
+                                    class: if active_sub == "off" { "vlc-sub-track-row vlc-sub-track-active" } else { "vlc-sub-track-row" },
                                     onclick: move |_| {
-                                        state.subtitle_track.set(id.to_string());
+                                        state.subtitle_track.set("off".to_string());
                                         if let Some(eng) = engine {
-                                            eng.select_subtitle_track(if id == "off" { None } else { Some(idx as i64) });
+                                            eng.select_subtitle_track(None);
                                         }
                                     },
-                                    span { class: "vlc-sub-code vlc-mono", "{code}" }
-                                    span { class: "vlc-sub-name", "{label}" }
-                                    if rtl {
-                                        span { class: "vlc-sub-rtl-tag", "RTL" }
-                                    }
-                                    if active_sub == id {
+                                    span { class: "vlc-sub-code vlc-mono", "OFF" }
+                                    span { class: "vlc-sub-name", "Disabled (No Subtitles)" }
+                                    if active_sub == "off" {
                                         Check { size: "13px" }
+                                    }
+                                }
+                                for tr in real_sub_tracks.into_iter().filter(|t| {
+                                    q.is_empty()
+                                        || t.title.as_deref().unwrap_or("").to_ascii_lowercase().contains(&q)
+                                        || t.lang.as_deref().unwrap_or("").to_ascii_lowercase().contains(&q)
+                                }) {
+                                    {
+                                        let tr_id = tr.id;
+                                        let code = tr.lang.clone().unwrap_or_else(|| format!("T{tr_id}")).to_ascii_uppercase();
+                                        let label = tr.title.clone().unwrap_or_else(|| format!("Subtitle Track #{tr_id}"));
+                                        let key_str = format!("track-{tr_id}");
+                                        let is_sel = tr.selected || active_sub == key_str;
+                                        rsx! {
+                                            button {
+                                                key: "sub-real-{tr_id}",
+                                                r#type: "button",
+                                                class: if is_sel { "vlc-sub-track-row vlc-sub-track-active" } else { "vlc-sub-track-row" },
+                                                onclick: move |_| {
+                                                    state.subtitle_track.set(key_str.clone());
+                                                    if let Some(eng) = engine {
+                                                        eng.select_subtitle_track(Some(tr_id));
+                                                    }
+                                                },
+                                                span { class: "vlc-sub-code vlc-mono", "{code}" }
+                                                span { class: "vlc-sub-name", "{label}" }
+                                                if tr.external {
+                                                    span { class: "vlc-sub-rtl-tag", "EXT" }
+                                                }
+                                                if is_sel {
+                                                    Check { size: "13px" }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                if is_custom_file {
+                                    div { class: "vlc-sub-track-row vlc-sub-track-active",
+                                        span { class: "vlc-sub-code vlc-mono", "EXT" }
+                                        span { class: "vlc-sub-name", "{active_sub}" }
+                                        Check { size: "13px" }
+                                    }
+                                }
+                                for (orig_idx, id, code, label, rtl) in filtered_tracks {
+                                    button {
+                                        key: "sub-{id}",
+                                        r#type: "button",
+                                        class: if active_sub == id { "vlc-sub-track-row vlc-sub-track-active" } else { "vlc-sub-track-row" },
+                                        onclick: move |_| {
+                                            state.subtitle_track.set(id.to_string());
+                                            if let Some(eng) = engine {
+                                                eng.select_subtitle_track(if id == "off" { None } else { Some(orig_idx as i64) });
+                                            }
+                                        },
+                                        span { class: "vlc-sub-code vlc-mono", "{code}" }
+                                        span { class: "vlc-sub-name", "{label}" }
+                                        if rtl {
+                                            span { class: "vlc-sub-rtl-tag", "RTL" }
+                                        }
+                                        if active_sub == id {
+                                            Check { size: "13px" }
+                                        }
                                     }
                                 }
                             }
@@ -314,21 +386,102 @@ pub fn SubtitlesPanel() -> Element {
                 TabContent { value: "audio".to_string(), index: 1usize,
                     div { class: "vlc-fx-body",
                         span { class: "vlc-settings-label", "Audio Track" }
-                        for (idx, (id, label)) in AUDIO_TRACKS.into_iter().enumerate() {
-                            button {
-                                key: "aud-{id}",
-                                r#type: "button",
-                                class: if active_audio == id { "vlc-track-row vlc-queue-item-active" } else { "vlc-track-row" },
-                                onclick: move |_| {
-                                    state.audio_track.set(id.to_string());
-                                    if let Some(eng) = engine {
-                                        eng.select_audio_track(Some((idx + 1) as i64));
+                        if !real_audio_tracks.is_empty() {
+                            for tr in real_audio_tracks {
+                                {
+                                    let tr_id = tr.id;
+                                    let lang = tr.lang.clone().unwrap_or_else(|| "UND".to_string());
+                                    let codec = tr.codec.clone().unwrap_or_default();
+                                    let label = tr.title.clone().unwrap_or_else(|| {
+                                        if codec.is_empty() {
+                                            format!("Audio Track #{tr_id} ({lang})")
+                                        } else {
+                                            format!("Audio Track #{tr_id} · {lang} · {codec}")
+                                        }
+                                    });
+                                    let key_str = format!("aud-real-{tr_id}");
+                                    let is_sel = tr.selected || active_audio == key_str;
+                                    rsx! {
+                                        button {
+                                            key: "aud-real-{tr_id}",
+                                            r#type: "button",
+                                            class: if is_sel { "vlc-track-row vlc-queue-item-active" } else { "vlc-track-row" },
+                                            onclick: move |_| {
+                                                state.audio_track.set(key_str.clone());
+                                                if let Some(eng) = engine {
+                                                    eng.select_audio_track(Some(tr_id));
+                                                }
+                                            },
+                                            span { "{label}" }
+                                            if is_sel {
+                                                Badge { variant: BadgeVariant::Primary, "Active" }
+                                            }
+                                        }
                                     }
-                                },
-                                span { "{label}" }
-                                if active_audio == id {
-                                    Badge { variant: BadgeVariant::Primary, "Active" }
                                 }
+                            }
+                        } else {
+                            for (idx, (id, label)) in AUDIO_TRACKS.into_iter().enumerate() {
+                                button {
+                                    key: "aud-{id}",
+                                    r#type: "button",
+                                    class: if active_audio == id { "vlc-track-row vlc-queue-item-active" } else { "vlc-track-row" },
+                                    onclick: move |_| {
+                                        state.audio_track.set(id.to_string());
+                                        if let Some(eng) = engine {
+                                            eng.select_audio_track(Some((idx + 1) as i64));
+                                        }
+                                    },
+                                    span { "{label}" }
+                                    if active_audio == id {
+                                        Badge { variant: BadgeVariant::Primary, "Active" }
+                                    }
+                                }
+                            }
+                        }
+
+                        div { class: "vlc-eq-row",
+                            span { class: "vlc-settings-label", "Audio Delay" }
+                            Badge { variant: BadgeVariant::Secondary, "{(state.audio_delay_ms)()} ms" }
+                        }
+                        div { class: "vlc-filter-group",
+                            button {
+                                class: "vlc-chip",
+                                r#type: "button",
+                                onclick: move |_| {
+                                    let next = ((state.audio_delay_ms)() - 50).clamp(-2000, 2000);
+                                    state.audio_delay_ms.set(next);
+                                    if let Some(eng) = engine {
+                                        eng.set_audio_delay_ms(next);
+                                    }
+                                    state.show_osd("Audio Sync", format!("{next} ms"));
+                                },
+                                "-50 ms"
+                            }
+                            button {
+                                class: "vlc-chip",
+                                r#type: "button",
+                                onclick: move |_| {
+                                    state.audio_delay_ms.set(0);
+                                    if let Some(eng) = engine {
+                                        eng.set_audio_delay_ms(0);
+                                    }
+                                    state.show_osd("Audio Sync", "0 ms");
+                                },
+                                "Reset"
+                            }
+                            button {
+                                class: "vlc-chip",
+                                r#type: "button",
+                                onclick: move |_| {
+                                    let next = ((state.audio_delay_ms)() + 50).clamp(-2000, 2000);
+                                    state.audio_delay_ms.set(next);
+                                    if let Some(eng) = engine {
+                                        eng.set_audio_delay_ms(next);
+                                    }
+                                    state.show_osd("Audio Sync", format!("{next} ms"));
+                                },
+                                "+50 ms"
                             }
                         }
 
@@ -350,14 +503,22 @@ pub fn SubtitlesPanel() -> Element {
                             }
                         }
 
-                        span { class: "vlc-settings-label", "Sleep Timer" }
+                        div { class: "vlc-eq-row",
+                            span { class: "vlc-settings-label", "Sleep Timer" }
+                            if let Some(rem) = sleep_rem {
+                                Badge { variant: BadgeVariant::Primary, "{format_time(rem)}" }
+                            }
+                        }
                         div { class: "vlc-filter-group",
                             for opt in SLEEP_OPTIONS {
                                 button {
                                     key: "slp-{opt}",
                                     r#type: "button",
                                     class: if sleep == opt { "vlc-chip vlc-chip-active" } else { "vlc-chip" },
-                                    onclick: move |_| state.sleep_timer.set(opt.to_string()),
+                                    onclick: move |_| {
+                                        set_sleep_timer(state, opt);
+                                        state.show_osd("Sleep", format!("Timer: {opt}"));
+                                    },
                                     "{opt}"
                                 }
                             }

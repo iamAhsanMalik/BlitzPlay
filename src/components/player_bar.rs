@@ -1,6 +1,8 @@
 use crate::state::{
-    format_time, play_next_item, play_prev_item, set_volume_with_engine, toggle_play_current,
-    use_player_state, BookmarkItem, PlaybackEngine, PlayerControlId, StageMode,
+    default_player_profiles, format_time, normalize_ab_loop, play_next_item, play_prev_item,
+    set_volume_with_engine, stop_playback_with_engine, toggle_mute_with_engine,
+    toggle_play_current, use_player_state, BookmarkItem, PlaybackEngine, PlayerControlId,
+    StageMode,
 };
 use dioxus::prelude::*;
 use dioxus_blitzplay::core::AbLoop;
@@ -16,7 +18,6 @@ pub fn PlayerBar() -> Element {
     let mut state = use_player_state();
     let engine = try_use_context::<PlayerContext>();
     let mut vol_scrubbing = use_signal(|| false);
-    let mut last_nonzero_vol = use_signal(|| 100.0_f64);
     let mut vol_bar_width = use_signal(|| 96.0_f64);
     let mut seek_scrubbing = use_signal(|| false);
     let mut seek_bar_width = use_signal(|| 420.0_f64);
@@ -33,7 +34,12 @@ pub fn PlayerBar() -> Element {
     let active_prof = profiles
         .get((state.active_profile_idx)())
         .cloned()
-        .unwrap_or_else(|| profiles[0].clone());
+        .unwrap_or_else(|| {
+            profiles
+                .first()
+                .cloned()
+                .unwrap_or_else(|| default_player_profiles().remove(0))
+        });
     // Blitz (dioxus-native) does not dispatch pointer-drag `oninput` on transparent
     // `<input type="range">` overlays. Pass pointer events through to the host box
     // on `native` so pointer scrubbing handles clicks and drags seamlessly.
@@ -116,11 +122,7 @@ pub fn PlayerBar() -> Element {
                     r#type: "button",
                     aria_label: "Stop playback",
                     onclick: move |_| {
-                        state.is_playing.set(false);
-                        state.position_secs.set(0.0);
-                        if let Some(eng) = engine {
-                            eng.stop();
-                        }
+                        stop_playback_with_engine(state, engine);
                     },
                     Square { size: "13px" }
                 }
@@ -173,18 +175,19 @@ pub fn PlayerBar() -> Element {
                     r#type: "button",
                     aria_label: "Toggle A-B Loop",
                     onclick: move |_| {
-                        if (state.loop_a)().is_none() {
-                            state.loop_a.set(Some((state.position_secs)()));
-                        } else if (state.loop_b)().is_none() {
-                            state.loop_b.set(Some(((state.position_secs)() + 30.0).min(dur)));
-                        } else {
-                            state.loop_a.set(None);
-                            state.loop_b.set(None);
-                        }
+                        let cur_pos = (state.position_secs)();
+                        let cur_dur = f64::from(state.current_item().duration_secs.max(1));
+                        let (next_a, next_b) = match ((state.loop_a)(), (state.loop_b)()) {
+                            (None, _) => normalize_ab_loop(Some(cur_pos), None, cur_dur),
+                            (Some(a), None) => normalize_ab_loop(Some(a), Some(cur_pos), cur_dur),
+                            (Some(_), Some(_)) => (None, None),
+                        };
+                        state.loop_a.set(next_a);
+                        state.loop_b.set(next_b);
                         if let Some(eng) = engine {
                             eng.set_ab_loop(AbLoop {
-                                a_secs: (state.loop_a)(),
-                                b_secs: (state.loop_b)(),
+                                a_secs: next_a,
+                                b_secs: next_b,
                             });
                         }
                     },
@@ -402,13 +405,7 @@ pub fn PlayerBar() -> Element {
                         aria_label: "Mute toggle",
                         title: if vol <= 0.1 { "Unmute (M)" } else { "Mute (M)" },
                         onclick: move |_| {
-                            let next = if (state.volume_pct)() > 0.1 {
-                                last_nonzero_vol.set((state.volume_pct)());
-                                0.0
-                            } else {
-                                (last_nonzero_vol)().max(10.0)
-                            };
-                            set_volume_with_engine(state, engine, next);
+                            toggle_mute_with_engine(state, engine);
                         },
                         if vol <= 0.1 { VolumeX { size: "15px" } } else { Volume2 { size: "15px" } }
                     }
@@ -431,7 +428,7 @@ pub fn PlayerBar() -> Element {
                             let ratio = (evt.element_coordinates().x / w).clamp(0.0, 1.0);
                             let next = (ratio * max_vol).round();
                             if next > 0.1 {
-                                last_nonzero_vol.set(next);
+                                state.last_nonzero_vol.set(next);
                             }
                             set_volume_with_engine(state, engine, next);
                         },
@@ -441,7 +438,7 @@ pub fn PlayerBar() -> Element {
                                 let ratio = (evt.element_coordinates().x / w).clamp(0.0, 1.0);
                                 let next = (ratio * max_vol).round();
                                 if next > 0.1 {
-                                    last_nonzero_vol.set(next);
+                                    state.last_nonzero_vol.set(next);
                                 }
                                 set_volume_with_engine(state, engine, next);
                             }
@@ -454,7 +451,7 @@ pub fn PlayerBar() -> Element {
                             let step = if dy < 0.0 { 5.0 } else { -5.0 };
                             let next = ((state.volume_pct)() + step).clamp(0.0, max_vol).round();
                             if next > 0.1 {
-                                last_nonzero_vol.set(next);
+                                state.last_nonzero_vol.set(next);
                             }
                             set_volume_with_engine(state, engine, next);
                         },
@@ -513,7 +510,7 @@ pub fn PlayerBar() -> Element {
                             oninput: move |evt| {
                                 if let Ok(v) = evt.value().parse::<f64>() {
                                     if v > 0.1 {
-                                        last_nonzero_vol.set(v);
+                                        state.last_nonzero_vol.set(v);
                                     }
                                     set_volume_with_engine(state, engine, v);
                                 }
